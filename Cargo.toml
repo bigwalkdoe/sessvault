@@ -6,10 +6,10 @@ rust-version = "1.85"
 description = "Authenticated, read-safe web dashboard access for AI agents"
 license = "MIT"
 repository = "https://github.com/bigwalkdoe/sessvault"
-homepage = "https://github.com/bigwalkdoe/sessvault"
 readme = "README.md"
 keywords = ["mcp", "browser", "sessions", "ai-agents", "security"]
 categories = ["command-line-utilities", "authentication", "web-programming"]
+exclude = [".github/", ".opencode/", "docs/", "opencode.json"]
 
 [dependencies]
 anyhow = "1.0"
