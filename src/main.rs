@@ -20,7 +20,7 @@ enum Commands {
     Auth {
         profile: String,
         #[arg(short, long)]
-        url: String,
+        url: Option<String>,
         #[arg(short, long, value_delimiter = ',')]
         allow: Option<Vec<String>>,
     },
@@ -47,7 +47,7 @@ async fn main() -> ExitCode {
             profile,
             url,
             allow,
-        } => cmd_auth(&profile, &url, allow).await,
+        } => cmd_auth(&profile, url.as_deref(), allow).await,
         Commands::List => cmd_list().await,
         Commands::Serve {
             read_only: _,
@@ -68,14 +68,31 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn cmd_auth(profile: &str, url: &str, allow: Option<Vec<String>>) -> anyhow::Result<()> {
+async fn cmd_auth(
+    profile: &str,
+    url: Option<&str>,
+    allow: Option<Vec<String>>,
+) -> anyhow::Result<()> {
     vault::store::validate_profile_name(profile)?;
-    let parsed = policy::parse_url(url)?;
+    let index = vault::store::read_index()?;
+    let existing = index.profiles.get(profile).cloned();
+    let resolved_url = match url {
+        Some(u) => u.to_string(),
+        None => existing
+            .as_ref()
+            .map(|p| p.login_url.clone())
+            .ok_or_else(|| anyhow::anyhow!("--url is required for new profiles"))?,
+    };
+    let parsed = policy::parse_url(&resolved_url)?;
     let allowed = match allow {
         Some(v) if !v.is_empty() => v,
-        _ => policy::default_allowed_domains(&parsed),
+        _ => existing
+            .as_ref()
+            .filter(|p| !p.allowed_domains.is_empty())
+            .map(|p| p.allowed_domains.clone())
+            .unwrap_or_else(|| policy::default_allowed_domains(&parsed)),
     };
-    eprintln!("Opening browser for profile '{profile}' at {url}");
+    eprintln!("Opening browser for profile '{profile}' at {resolved_url}");
     eprintln!("Allowed domains: {}", allowed.join(", "));
     eprintln!(
         "Complete login in the browser window. Close the browser window when finished to save session..."
@@ -97,7 +114,7 @@ async fn cmd_auth(profile: &str, url: &str, allow: Option<Vec<String>>) -> anyho
         profile.to_string(),
         vault::model::ProfileMetadata {
             name: profile.to_string(),
-            login_url: url.to_string(),
+            login_url: resolved_url.clone(),
             allowed_domains: allowed,
             created_at: index
                 .profiles
@@ -121,8 +138,8 @@ async fn cmd_list() -> anyhow::Result<()> {
         return Ok(());
     }
     println!(
-        "{:<20} {:<40} {:<10} LAST USED",
-        "PROFILE", "ALLOWED DOMAINS", "STATUS"
+        "{:<18} {:<34} {:<10} {:<20} LAST USED",
+        "PROFILE", "ALLOWED DOMAINS", "STATUS", "EXPIRES"
     );
     let now = vault::store::now_epoch();
     for (_, p) in index.profiles {
@@ -130,17 +147,24 @@ async fn cmd_list() -> anyhow::Result<()> {
             Some(exp) if exp < now => "Expired",
             _ => "Active",
         };
+        let expires = p
+            .earliest_expiry
+            .map(fmt_epoch)
+            .unwrap_or_else(|| "-".to_string());
         let last = p
             .last_used_at
-            .map(|t| t.to_string())
+            .map(fmt_epoch)
             .unwrap_or_else(|| "-".to_string());
         let domains = p.allowed_domains.join(",");
-        let domains = if domains.len() > 38 {
-            format!("{}…", &domains[..37])
+        let domains = if domains.len() > 32 {
+            format!("{}…", &domains[..31])
         } else {
             domains
         };
-        println!("{:<20} {:<40} {:<10} {}", p.name, domains, status, last);
+        println!(
+            "{:<18} {:<34} {:<10} {:<20} {}",
+            p.name, domains, status, expires, last
+        );
     }
     Ok(())
 }
@@ -161,6 +185,7 @@ async fn cmd_rm(profile: &str) -> anyhow::Result<()> {
 
 async fn cmd_doctor() -> anyhow::Result<()> {
     let mut ok = true;
+    println!("sessvault {}", env!("CARGO_PKG_VERSION"));
     // Browser
     match browser::launcher::discover_browser() {
         Ok(p) => println!("[ok] browser: {}", p.display()),
@@ -172,13 +197,52 @@ async fn cmd_doctor() -> anyhow::Result<()> {
     // Data dir
     let dir = vault::store::base_dir();
     match std::fs::create_dir_all(&dir) {
-        Ok(_) => println!("[ok] data dir: {}", dir.display()),
+        Ok(_) => {
+            let probe = dir.join(".doctor-write-test");
+            let write_ok = std::fs::write(&probe, b"ok").is_ok();
+            let _ = std::fs::remove_file(&probe);
+            if write_ok {
+                println!("[ok] data dir: {}", dir.display());
+            } else {
+                println!("[fail] data dir not writable: {}", dir.display());
+                ok = false;
+            }
+        }
         Err(e) => {
             println!("[fail] data dir: {e}");
             ok = false;
         }
     }
-    // Keyring
+    // Profiles
+    match vault::store::read_index() {
+        Ok(idx) => {
+            let now = vault::store::now_epoch();
+            let expired = idx
+                .profiles
+                .values()
+                .filter(|p| p.earliest_expiry.is_some_and(|e| e < now))
+                .count();
+            if expired > 0 {
+                println!(
+                    "[warn] profiles: {} ({} expired - re-run `sessvault auth <profile> ...`)",
+                    idx.profiles.len(),
+                    expired
+                );
+            } else {
+                println!("[ok] profiles: {}", idx.profiles.len());
+            }
+        }
+        Err(e) => println!("[warn] profiles index: {e}"),
+    }
+    // Keyring / master key
+    if let Ok(hex) = std::env::var("SESSVAULT_MASTER_KEY_HEX") {
+        if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            println!("[ok] SESSVAULT_MASTER_KEY_HEX set");
+        } else {
+            println!("[fail] SESSVAULT_MASTER_KEY_HEX must be 64 hex chars");
+            ok = false;
+        }
+    }
     match vault::crypto::master_key() {
         Ok(_) => println!("[ok] keyring/master key"),
         Err(e) => {
@@ -203,6 +267,12 @@ async fn cmd_doctor() -> anyhow::Result<()> {
         println!("doctor: issues found");
     }
     Ok(())
+}
+
+fn fmt_epoch(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|| ts.to_string())
 }
 
 async fn doctor_cdp() -> anyhow::Result<()> {
