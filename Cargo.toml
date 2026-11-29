@@ -20,7 +20,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 # Crypto / keyring
 keyring = { version = "4.2", features = ["apple-native-keyring-store", "windows-native-keyring-store", "dbus-secret-service-keyring-store"] }
 aes-gcm = "0.11"
-rand = "0.8"
+rand = "0.9"
 
 # Browser
 chromiumoxide = "0.9"
