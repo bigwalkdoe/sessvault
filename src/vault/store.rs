@@ -125,7 +125,9 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let old = std::env::var("SESSVAULT_DATA_DIR").ok();
-        unsafe { std::env::set_var("SESSVAULT_DATA_DIR", dir.path()); }
+        unsafe {
+            std::env::set_var("SESSVAULT_DATA_DIR", dir.path());
+        }
         f(dir.path().to_path_buf());
         match old {
             Some(v) => unsafe { std::env::set_var("SESSVAULT_DATA_DIR", v) },
@@ -137,15 +139,18 @@ mod tests {
     fn index_roundtrip_atomic() {
         with_temp_env(|_| {
             let mut idx = VaultIndex::default();
-            idx.profiles.insert("p1".into(), crate::vault::model::ProfileMetadata {
-                name: "p1".into(),
-                login_url: "https://example.com".into(),
-                allowed_domains: vec!["example.com".into()],
-                created_at: 1,
-                updated_at: 2,
-                last_used_at: None,
-                earliest_expiry: None,
-            });
+            idx.profiles.insert(
+                "p1".into(),
+                crate::vault::model::ProfileMetadata {
+                    name: "p1".into(),
+                    login_url: "https://example.com".into(),
+                    allowed_domains: vec!["example.com".into()],
+                    created_at: 1,
+                    updated_at: 2,
+                    last_used_at: None,
+                    earliest_expiry: None,
+                },
+            );
             write_index_atomic(&idx).unwrap();
             let loaded = read_index().unwrap();
             assert_eq!(loaded.profiles.len(), 1);
@@ -162,8 +167,14 @@ mod tests {
             }
             let state = VaultStorageState {
                 cookies: vec![crate::vault::model::SerializableCookie {
-                    name: "a".into(), value: "b".into(), domain: "example.com".into(), path: "/".into(),
-                    expires: Some(1.0), http_only: true, secure: true, same_site: Some("Lax".into())
+                    name: "a".into(),
+                    value: "b".into(),
+                    domain: "example.com".into(),
+                    path: "/".into(),
+                    expires: Some(1.0),
+                    http_only: true,
+                    secure: true,
+                    same_site: Some("Lax".into()),
                 }],
                 origins: vec![],
             };

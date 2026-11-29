@@ -4,7 +4,11 @@ use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
-#[command(name = "sessvault", version, about = "Authenticated web sessions for AI agents")]
+#[command(
+    name = "sessvault",
+    version,
+    about = "Authenticated web sessions for AI agents"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -39,16 +43,26 @@ enum Commands {
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let res = match cli.command {
-        Commands::Auth { profile, url, allow } => cmd_auth(&profile, &url, allow).await,
+        Commands::Auth {
+            profile,
+            url,
+            allow,
+        } => cmd_auth(&profile, &url, allow).await,
         Commands::List => cmd_list().await,
-        Commands::Serve { read_only: _, write } => cmd_serve(write).await,
+        Commands::Serve {
+            read_only: _,
+            write,
+        } => cmd_serve(write).await,
         Commands::Rm { profile } => cmd_rm(&profile).await,
         Commands::Doctor => cmd_doctor().await,
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("sessvault: {}", sessvault::mcp::server::sanitize_error(&e.to_string()));
+            eprintln!(
+                "sessvault: {}",
+                sessvault::mcp::server::sanitize_error(&e.to_string())
+            );
             ExitCode::FAILURE
         }
     }
@@ -63,9 +77,11 @@ async fn cmd_auth(profile: &str, url: &str, allow: Option<Vec<String>>) -> anyho
     };
     eprintln!("Opening browser for profile '{profile}' at {url}");
     eprintln!("Allowed domains: {}", allowed.join(", "));
-    eprintln!("Complete login in the browser window. Close the browser window when finished to save session...");
+    eprintln!(
+        "Complete login in the browser window. Close the browser window when finished to save session..."
+    );
 
-    let state = browser::cdp::capture_auth_session(&parsed.to_string(), &allowed).await?;
+    let state = browser::cdp::capture_auth_session(parsed.as_str(), &allowed).await?;
     let now = vault::store::now_epoch();
     let earliest_expiry = state
         .cookies
@@ -83,7 +99,11 @@ async fn cmd_auth(profile: &str, url: &str, allow: Option<Vec<String>>) -> anyho
             name: profile.to_string(),
             login_url: url.to_string(),
             allowed_domains: allowed,
-            created_at: index.profiles.get(profile).map(|p| p.created_at).unwrap_or(now),
+            created_at: index
+                .profiles
+                .get(profile)
+                .map(|p| p.created_at)
+                .unwrap_or(now),
             updated_at: now,
             last_used_at: index.profiles.get(profile).and_then(|p| p.last_used_at),
             earliest_expiry,
@@ -100,7 +120,10 @@ async fn cmd_list() -> anyhow::Result<()> {
         println!("No profiles stored.");
         return Ok(());
     }
-    println!("{:<20} {:<40} {:<10} {}", "PROFILE", "ALLOWED DOMAINS", "STATUS", "LAST USED");
+    println!(
+        "{:<20} {:<40} {:<10} LAST USED",
+        "PROFILE", "ALLOWED DOMAINS", "STATUS"
+    );
     let now = vault::store::now_epoch();
     for (_, p) in index.profiles {
         let status = match p.earliest_expiry {
@@ -112,7 +135,11 @@ async fn cmd_list() -> anyhow::Result<()> {
             .map(|t| t.to_string())
             .unwrap_or_else(|| "-".to_string());
         let domains = p.allowed_domains.join(",");
-        let domains = if domains.len() > 38 { format!("{}…", &domains[..37]) } else { domains };
+        let domains = if domains.len() > 38 {
+            format!("{}…", &domains[..37])
+        } else {
+            domains
+        };
         println!("{:<20} {:<40} {:<10} {}", p.name, domains, status, last);
     }
     Ok(())
@@ -137,26 +164,44 @@ async fn cmd_doctor() -> anyhow::Result<()> {
     // Browser
     match browser::launcher::discover_browser() {
         Ok(p) => println!("[ok] browser: {}", p.display()),
-        Err(e) => { println!("[fail] browser: {e}"); ok = false; }
+        Err(e) => {
+            println!("[fail] browser: {e}");
+            ok = false;
+        }
     }
     // Data dir
     let dir = vault::store::base_dir();
     match std::fs::create_dir_all(&dir) {
         Ok(_) => println!("[ok] data dir: {}", dir.display()),
-        Err(e) => { println!("[fail] data dir: {e}"); ok = false; }
+        Err(e) => {
+            println!("[fail] data dir: {e}");
+            ok = false;
+        }
     }
     // Keyring
     match vault::crypto::master_key() {
         Ok(_) => println!("[ok] keyring/master key"),
-        Err(e) => { println!("[warn] keyring/master key: {e} (set SESSVAULT_MASTER_KEY_HEX to override)"); }
+        Err(e) => {
+            println!("[warn] keyring/master key: {e} (set SESSVAULT_MASTER_KEY_HEX to override)");
+        }
     }
     // CDP smoke
     match tokio::time::timeout(std::time::Duration::from_secs(20), doctor_cdp()).await {
         Ok(Ok(_)) => println!("[ok] cdp launch smoke"),
-        Ok(Err(e)) => { println!("[fail] cdp launch smoke: {e}"); ok = false; }
-        Err(_) => { println!("[fail] cdp launch smoke: timeout"); ok = false; }
+        Ok(Err(e)) => {
+            println!("[fail] cdp launch smoke: {e}");
+            ok = false;
+        }
+        Err(_) => {
+            println!("[fail] cdp launch smoke: timeout");
+            ok = false;
+        }
     }
-    if ok { println!("doctor: ok"); } else { println!("doctor: issues found"); }
+    if ok {
+        println!("doctor: ok");
+    } else {
+        println!("doctor: issues found");
+    }
     Ok(())
 }
 

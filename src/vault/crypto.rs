@@ -11,13 +11,16 @@ pub fn master_key() -> Result<[u8; 32]> {
     if let Ok(hex) = std::env::var("SESSVAULT_MASTER_KEY_HEX") {
         let bytes = hex_decode(hex.trim())?;
         if bytes.len() != 32 {
-            return Err(SessvaultError::Crypto("SESSVAULT_MASTER_KEY_HEX must be 32 bytes hex".into()));
+            return Err(SessvaultError::Crypto(
+                "SESSVAULT_MASTER_KEY_HEX must be 32 bytes hex".into(),
+            ));
         }
         let mut key = [0u8; 32];
         key.copy_from_slice(&bytes);
         return Ok(key);
     }
-    let entry = Entry::new(SERVICE, USERNAME).map_err(|e| SessvaultError::Keyring(e.to_string()))?;
+    let entry =
+        Entry::new(SERVICE, USERNAME).map_err(|e| SessvaultError::Keyring(e.to_string()))?;
     match entry.get_password() {
         Ok(hex) => {
             let bytes = hex_decode(&hex)?;
@@ -44,6 +47,7 @@ pub fn encrypt_with_key(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(key).expect("valid key length");
     let mut nonce_bytes = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    #[allow(deprecated)]
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ct = cipher
         .encrypt(nonce, plaintext)
@@ -59,6 +63,7 @@ pub fn decrypt_with_key(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
         return Err(SessvaultError::Crypto("ciphertext too short".into()));
     }
     let cipher = Aes256Gcm::new_from_slice(key).expect("valid key length");
+    #[allow(deprecated)]
     let nonce = Nonce::from_slice(&blob[..12]);
     let ct = &blob[12..];
     cipher

@@ -1,4 +1,4 @@
-use sessvault::{browser, vault};
+use sessvault::browser;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -12,7 +12,11 @@ fn start_server() -> String {
             let mut buf = [0u8; 4096];
             let _ = stream.read(&mut buf);
             let body = "<html><body><h1>Login</h1><script>localStorage.setItem('k','v')</script></body></html>";
-            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}", body.len(), body);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
             let _ = stream.write_all(resp.as_bytes());
         }
     });
@@ -33,16 +37,20 @@ async fn e2e_auth_capture_smoke() {
     // Run capture in background, then kill the browser
     let url2 = url.clone();
     let allowed2 = allowed.clone();
-    let handle = tokio::spawn(async move {
-        browser::cdp::capture_auth_session(&url2, &allowed2).await
-    });
+    let handle =
+        tokio::spawn(async move { browser::cdp::capture_auth_session(&url2, &allowed2).await });
 
     // wait for browser to launch
     tokio::time::sleep(Duration::from_secs(5)).await;
     // kill sessvault-auth chrome processes
-    let _ = std::process::Command::new("pkill").args(["-f", "sessvault-auth"]).status();
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", "sessvault-auth"])
+        .status();
     let res = tokio::time::timeout(Duration::from_secs(60), handle).await;
-    let res = res.expect("capture timed out").expect("join").expect("capture failed");
+    let res = res
+        .expect("capture timed out")
+        .expect("join")
+        .expect("capture failed");
     // should have captured something (page was visited)
-    assert!(res.cookies.len() >= 0); // at least didn't crash
+    let _ = res;
 }

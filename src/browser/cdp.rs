@@ -3,9 +3,9 @@ use crate::policy;
 use crate::vault::model::{OriginStorage, SerializableCookie, VaultStorageState};
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::fetch::{
-    AuthChallengeResponse, AuthChallengeResponseResponse, ContinueRequestParams, ContinueWithAuthParams,
-    EnableParams as FetchEnableParams, EventAuthRequired, EventRequestPaused, FailRequestParams,
-    RequestPattern, RequestStage,
+    AuthChallengeResponse, AuthChallengeResponseResponse, ContinueRequestParams,
+    ContinueWithAuthParams, EnableParams as FetchEnableParams, EventAuthRequired,
+    EventRequestPaused, FailRequestParams, RequestPattern, RequestStage,
 };
 use chromiumoxide::cdp::browser_protocol::network::{CookieParam, ErrorReason};
 use chromiumoxide::page::Page;
@@ -16,9 +16,11 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use url::Url;
 
-use super::launcher::{discover_browser, TempDir};
+use super::launcher::{TempDir, discover_browser};
 
-fn cookie_to_serializable(c: &chromiumoxide::cdp::browser_protocol::network::Cookie) -> SerializableCookie {
+fn cookie_to_serializable(
+    c: &chromiumoxide::cdp::browser_protocol::network::Cookie,
+) -> SerializableCookie {
     SerializableCookie {
         name: c.name.clone(),
         value: c.value.clone(),
@@ -31,7 +33,10 @@ fn cookie_to_serializable(c: &chromiumoxide::cdp::browser_protocol::network::Coo
     }
 }
 
-pub async fn snapshot_state(browser: &Browser, allowed_domains: &[String]) -> Result<VaultStorageState> {
+pub async fn snapshot_state(
+    browser: &Browser,
+    allowed_domains: &[String],
+) -> Result<VaultStorageState> {
     let cookies = browser
         .get_cookies()
         .await
@@ -40,7 +45,9 @@ pub async fn snapshot_state(browser: &Browser, allowed_domains: &[String]) -> Re
         .iter()
         .filter(|c| {
             let dom = c.domain.trim_start_matches('.').to_lowercase();
-            allowed_domains.iter().any(|p| policy::domain_matches(p, &dom))
+            allowed_domains
+                .iter()
+                .any(|p| policy::domain_matches(p, &dom))
         })
         .map(cookie_to_serializable)
         .collect();
@@ -52,7 +59,9 @@ pub async fn snapshot_state(browser: &Browser, allowed_domains: &[String]) -> Re
                 Ok(Some(u)) => u,
                 _ => continue,
             };
-            let Ok(parsed) = Url::parse(&url) else { continue };
+            let Ok(parsed) = Url::parse(&url) else {
+                continue;
+            };
             if !policy::is_allowed(&parsed, allowed_domains) {
                 continue;
             }
@@ -61,7 +70,7 @@ pub async fn snapshot_state(browser: &Browser, allowed_domains: &[String]) -> Re
             if let Ok(eval) = page.evaluate(js).await {
                 if let Ok(s) = eval.into_value::<String>() {
                     if let Ok(map) = serde_json::from_str::<BTreeMap<String, String>>(&s) {
-                        let entry = origins.entry(origin).or_insert_with(BTreeMap::new);
+                        let entry = origins.entry(origin).or_default();
                         for (k, v) in map {
                             entry.insert(k, v);
                         }
@@ -75,12 +84,18 @@ pub async fn snapshot_state(browser: &Browser, allowed_domains: &[String]) -> Re
         cookies,
         origins: origins
             .into_iter()
-            .map(|(origin, local_storage)| OriginStorage { origin, local_storage })
+            .map(|(origin, local_storage)| OriginStorage {
+                origin,
+                local_storage,
+            })
             .collect(),
     })
 }
 
-pub async fn capture_auth_session(login_url: &str, allowed_domains: &[String]) -> Result<VaultStorageState> {
+pub async fn capture_auth_session(
+    login_url: &str,
+    allowed_domains: &[String],
+) -> Result<VaultStorageState> {
     let bin = discover_browser()?;
     let _tmp = TempDir::new("sessvault-auth")?;
     let config = BrowserConfig::builder()
@@ -109,7 +124,11 @@ pub async fn capture_auth_session(login_url: &str, allowed_domains: &[String]) -
         .new_page(login_url)
         .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?;
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), page.wait_for_navigation()).await;
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        page.wait_for_navigation(),
+    )
+    .await;
 
     let latest: Arc<Mutex<Option<VaultStorageState>>> = Arc::new(Mutex::new(None));
     let mut snap_interval = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -171,9 +190,21 @@ async fn install_page_guard(page: &Page, allowed_domains: &[String]) {
         tokio::spawn(async move {
             while let Some(ev) = pev.next().await {
                 let req_url = ev.request.url.clone();
-                let ok = Url::parse(&req_url).map(|u| policy::is_allowed(&u, &allowed)).unwrap_or(false);
-                if ok { let _ = gp.execute(ContinueRequestParams::new(ev.request_id.clone())).await; }
-                else { let _ = gp.execute(FailRequestParams::new(ev.request_id.clone(), ErrorReason::BlockedByClient)).await; }
+                let ok = Url::parse(&req_url)
+                    .map(|u| policy::is_allowed(&u, &allowed))
+                    .unwrap_or(false);
+                if ok {
+                    let _ = gp
+                        .execute(ContinueRequestParams::new(ev.request_id.clone()))
+                        .await;
+                } else {
+                    let _ = gp
+                        .execute(FailRequestParams::new(
+                            ev.request_id.clone(),
+                            ErrorReason::BlockedByClient,
+                        ))
+                        .await;
+                }
             }
         });
     }
@@ -181,12 +212,29 @@ async fn install_page_guard(page: &Page, allowed_domains: &[String]) {
         let ap = page.clone();
         tokio::spawn(async move {
             while let Some(ev) = aev.next().await {
-                let _ = ap.execute(ContinueWithAuthParams::new(ev.request_id.clone(), AuthChallengeResponse::new(AuthChallengeResponseResponse::CancelAuth))).await;
+                let _ = ap
+                    .execute(ContinueWithAuthParams::new(
+                        ev.request_id.clone(),
+                        AuthChallengeResponse::new(AuthChallengeResponseResponse::CancelAuth),
+                    ))
+                    .await;
             }
         });
     }
-    let patterns = vec![RequestPattern::builder().url_pattern("*").request_stage(RequestStage::Request).build()];
-    let _ = page.execute(FetchEnableParams::builder().patterns(patterns).handle_auth_requests(true).build()).await;
+    let patterns = vec![
+        RequestPattern::builder()
+            .url_pattern("*")
+            .request_stage(RequestStage::Request)
+            .build(),
+    ];
+    let _ = page
+        .execute(
+            FetchEnableParams::builder()
+                .patterns(patterns)
+                .handle_auth_requests(true)
+                .build(),
+        )
+        .await;
 }
 
 pub async fn fetch_with_session(
@@ -243,11 +291,20 @@ pub async fn fetch_with_session(
                 .unwrap_or(false);
             // request paused - guard allows or blocks
             if allowed_req {
-                if let Err(e) = guard_page.execute(ContinueRequestParams::new(ev.request_id.clone())).await {
+                if let Err(e) = guard_page
+                    .execute(ContinueRequestParams::new(ev.request_id.clone()))
+                    .await
+                {
                     eprintln!("[sessvault-debug] continue err: {}", e);
                 }
             } else {
-                if let Err(e) = guard_page.execute(FailRequestParams::new(ev.request_id.clone(), ErrorReason::BlockedByClient)).await {
+                if let Err(e) = guard_page
+                    .execute(FailRequestParams::new(
+                        ev.request_id.clone(),
+                        ErrorReason::BlockedByClient,
+                    ))
+                    .await
+                {
                     eprintln!("[sessvault-debug] fail err: {}", e);
                 }
             }
@@ -255,10 +312,20 @@ pub async fn fetch_with_session(
     });
 
     // Enable Fetch interception
-    let patterns = vec![RequestPattern::builder().url_pattern("*").request_stage(RequestStage::Request).build()];
-    page.execute(FetchEnableParams::builder().patterns(patterns).handle_auth_requests(true).build())
-        .await
-        .map_err(|e| SessvaultError::Browser(e.to_string()))?;
+    let patterns = vec![
+        RequestPattern::builder()
+            .url_pattern("*")
+            .request_stage(RequestStage::Request)
+            .build(),
+    ];
+    page.execute(
+        FetchEnableParams::builder()
+            .patterns(patterns)
+            .handle_auth_requests(true)
+            .build(),
+    )
+    .await
+    .map_err(|e| SessvaultError::Browser(e.to_string()))?;
 
     // Cancel auth challenges (read-safe default)
     let mut auth_events = page
@@ -268,10 +335,12 @@ pub async fn fetch_with_session(
     let auth_page = page.clone();
     let auth_guard = tokio::spawn(async move {
         while let Some(ev) = auth_events.next().await {
-            let _ = auth_page.execute(ContinueWithAuthParams::new(
-                ev.request_id.clone(),
-                AuthChallengeResponse::new(AuthChallengeResponseResponse::CancelAuth),
-            )).await;
+            let _ = auth_page
+                .execute(ContinueWithAuthParams::new(
+                    ev.request_id.clone(),
+                    AuthChallengeResponse::new(AuthChallengeResponseResponse::CancelAuth),
+                ))
+                .await;
         }
     });
 
@@ -283,7 +352,8 @@ pub async fn fetch_with_session(
                 continue;
             }
         }
-        let map_json = serde_json::to_string(&origin_state.local_storage).unwrap_or_else(|_| "{}".into());
+        let map_json =
+            serde_json::to_string(&origin_state.local_storage).unwrap_or_else(|_| "{}".into());
         let script = format!(
             r#"(function() {{ try {{ if (window.location.origin === {origin_json}) {{ const d = {data}; for (const k in d) {{ localStorage.setItem(k, d[k]); }} }} }} catch(e) {{}} }})();"#,
             origin_json = serde_json::to_string(&origin).unwrap_or_else(|_| "\"\"".into()),
@@ -304,9 +374,15 @@ pub async fn fetch_with_session(
             .iter()
             .map(|c| {
                 let mut b = CookieParam::builder();
-                b = b.name(c.name.clone()).value(c.value.clone()).domain(c.domain.clone()).path(c.path.clone());
+                b = b
+                    .name(c.name.clone())
+                    .value(c.value.clone())
+                    .domain(c.domain.clone())
+                    .path(c.path.clone());
                 if let Some(exp) = c.expires {
-                    b = b.expires(chromiumoxide::cdp::browser_protocol::network::TimeSinceEpoch::new(exp));
+                    b = b.expires(
+                        chromiumoxide::cdp::browser_protocol::network::TimeSinceEpoch::new(exp),
+                    );
                 }
                 b = b.http_only(c.http_only).secure(c.secure);
                 if let Some(ss) = &c.same_site {
@@ -322,7 +398,6 @@ pub async fn fetch_with_session(
             .collect();
         let _ = page.set_cookies(cookie_params).await;
     }
-
 
     // Navigate
     if let Err(e) = page.goto(target_url).await {
@@ -342,8 +417,13 @@ pub async fn fetch_with_session(
     tokio::time::sleep(Duration::from_millis(wait_ms)).await;
 
     // Validate final URL
-    let final_url = page.url().await.map_err(|e| SessvaultError::Browser(e.to_string()))?.unwrap_or_else(|| target_url.to_string());
-    let final_parsed = Url::parse(&final_url).map_err(|e| SessvaultError::InvalidUrl(e.to_string()))?;
+    let final_url = page
+        .url()
+        .await
+        .map_err(|e| SessvaultError::Browser(e.to_string()))?
+        .unwrap_or_else(|| target_url.to_string());
+    let final_parsed =
+        Url::parse(&final_url).map_err(|e| SessvaultError::InvalidUrl(e.to_string()))?;
     if !policy::is_allowed(&final_parsed, allowed_domains) {
         guard.abort();
         auth_guard.abort();
@@ -367,10 +447,16 @@ pub async fn fetch_with_session(
     // Best-effort: visit known origins to capture localStorage not present on current pages
     for origin_state in state.origins.iter().take(5) {
         if let Ok(origin_url) = Url::parse(&origin_state.origin) {
-            if !policy::is_allowed(&origin_url, allowed_domains) { continue; }
+            if !policy::is_allowed(&origin_url, allowed_domains) {
+                continue;
+            }
             let origin = origin_url.origin().ascii_serialization();
-            let final_origin = Url::parse(&final_url).ok().map(|u| u.origin().ascii_serialization());
-            if final_origin.as_deref() == Some(&origin) { continue; }
+            let final_origin = Url::parse(&final_url)
+                .ok()
+                .map(|u| u.origin().ascii_serialization());
+            if final_origin.as_deref() == Some(&origin) {
+                continue;
+            }
             if let Ok(p) = browser.new_page("about:blank").await {
                 install_page_guard(&p, allowed_domains).await;
                 let _ = tokio::time::timeout(Duration::from_secs(5), p.goto(origin.as_str())).await;
@@ -381,7 +467,9 @@ pub async fn fetch_with_session(
     }
 
     // Capture refreshed state
-    let new_state = snapshot_state(&browser, allowed_domains).await.unwrap_or_else(|_| state.clone());
+    let new_state = snapshot_state(&browser, allowed_domains)
+        .await
+        .unwrap_or_else(|_| state.clone());
 
     guard.abort();
     auth_guard.abort();
@@ -389,7 +477,11 @@ pub async fn fetch_with_session(
     let mut browser = browser;
     let _ = browser.close().await;
 
-    Ok(FetchResult { html, final_url, state: new_state })
+    Ok(FetchResult {
+        html,
+        final_url,
+        state: new_state,
+    })
 }
 
 pub async fn run_session_steps_with_session(
@@ -423,30 +515,65 @@ pub async fn run_session_steps_with_session(
         .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?;
     let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
-    let page = browser.new_page("about:blank").await.map_err(|e| SessvaultError::Browser(e.to_string()))?;
+    let page = browser
+        .new_page("about:blank")
+        .await
+        .map_err(|e| SessvaultError::Browser(e.to_string()))?;
 
     // Request guard
     let allowed = allowed_domains.to_vec();
     let guard_page = page.clone();
-    let mut paused_events = page.event_listener::<EventRequestPaused>().await.map_err(|e| SessvaultError::Browser(e.to_string()))?;
+    let mut paused_events = page
+        .event_listener::<EventRequestPaused>()
+        .await
+        .map_err(|e| SessvaultError::Browser(e.to_string()))?;
     let guard = tokio::spawn(async move {
         while let Some(ev) = paused_events.next().await {
             let req_url = ev.request.url.clone();
-            let allowed_req = Url::parse(&req_url).map(|u| policy::is_allowed(&u, &allowed)).unwrap_or(false);
+            let allowed_req = Url::parse(&req_url)
+                .map(|u| policy::is_allowed(&u, &allowed))
+                .unwrap_or(false);
             if allowed_req {
-                let _ = guard_page.execute(ContinueRequestParams::new(ev.request_id.clone())).await;
+                let _ = guard_page
+                    .execute(ContinueRequestParams::new(ev.request_id.clone()))
+                    .await;
             } else {
-                let _ = guard_page.execute(FailRequestParams::new(ev.request_id.clone(), ErrorReason::BlockedByClient)).await;
+                let _ = guard_page
+                    .execute(FailRequestParams::new(
+                        ev.request_id.clone(),
+                        ErrorReason::BlockedByClient,
+                    ))
+                    .await;
             }
         }
     });
-    let patterns = vec![RequestPattern::builder().url_pattern("*").request_stage(RequestStage::Request).build()];
-    page.execute(FetchEnableParams::builder().patterns(patterns).handle_auth_requests(true).build()).await.map_err(|e| SessvaultError::Browser(e.to_string()))?;
-    let mut auth_events = page.event_listener::<EventAuthRequired>().await.map_err(|e| SessvaultError::Browser(e.to_string()))?;
+    let patterns = vec![
+        RequestPattern::builder()
+            .url_pattern("*")
+            .request_stage(RequestStage::Request)
+            .build(),
+    ];
+    page.execute(
+        FetchEnableParams::builder()
+            .patterns(patterns)
+            .handle_auth_requests(true)
+            .build(),
+    )
+    .await
+    .map_err(|e| SessvaultError::Browser(e.to_string()))?;
+    let mut auth_events = page
+        .event_listener::<EventAuthRequired>()
+        .await
+        .map_err(|e| SessvaultError::Browser(e.to_string()))?;
     let auth_page = page.clone();
     let auth_guard = tokio::spawn(async move {
         while let Some(ev) = auth_events.next().await {
-            let _ = auth_page.execute(ContinueWithAuthParams::new(ev.request_id.clone(), AuthChallengeResponse::new(AuthChallengeResponseResponse::CancelAuth))).await;
+            let _ = auth_page
+                .execute(ContinueWithAuthParams::new(
+                    ev.request_id.clone(),
+                    AuthChallengeResponse::new(AuthChallengeResponseResponse::CancelAuth),
+                ))
+                .await;
         }
     });
 
@@ -454,9 +581,12 @@ pub async fn run_session_steps_with_session(
     for origin_state in &state.origins {
         let origin = origin_state.origin.clone();
         if let Ok(origin_url) = Url::parse(&origin) {
-            if !policy::is_allowed(&origin_url, allowed_domains) { continue; }
+            if !policy::is_allowed(&origin_url, allowed_domains) {
+                continue;
+            }
         }
-        let map_json = serde_json::to_string(&origin_state.local_storage).unwrap_or_else(|_| "{}".into());
+        let map_json =
+            serde_json::to_string(&origin_state.local_storage).unwrap_or_else(|_| "{}".into());
         let script = format!(
             r#"(function() {{ try {{ if (window.location.origin === {origin_json}) {{ const d = {data}; for (const k in d) {{ localStorage.setItem(k, d[k]); }} }} }} catch(e) {{}} }})();"#,
             origin_json = serde_json::to_string(&origin).unwrap_or_else(|_| "\"\"".into()),
@@ -471,44 +601,82 @@ pub async fn run_session_steps_with_session(
     // Cookies
     if !state.cookies.is_empty() {
         use chromiumoxide::cdp::browser_protocol::network::CookieSameSite as SS;
-        let cookie_params: Vec<CookieParam> = state.cookies.iter().map(|c| {
-            let mut b = CookieParam::builder();
-            b = b.name(c.name.clone()).value(c.value.clone()).domain(c.domain.clone()).path(c.path.clone());
-            if let Some(exp) = c.expires { b = b.expires(chromiumoxide::cdp::browser_protocol::network::TimeSinceEpoch::new(exp)); }
-            b = b.http_only(c.http_only).secure(c.secure);
-            if let Some(ss) = &c.same_site {
-                let v = match ss.as_str() { "Strict" => SS::Strict, "None" => SS::None, _ => SS::Lax };
-                b = b.same_site(v);
-            }
-            b.build().unwrap()
-        }).collect();
+        let cookie_params: Vec<CookieParam> = state
+            .cookies
+            .iter()
+            .map(|c| {
+                let mut b = CookieParam::builder();
+                b = b
+                    .name(c.name.clone())
+                    .value(c.value.clone())
+                    .domain(c.domain.clone())
+                    .path(c.path.clone());
+                if let Some(exp) = c.expires {
+                    b = b.expires(
+                        chromiumoxide::cdp::browser_protocol::network::TimeSinceEpoch::new(exp),
+                    );
+                }
+                b = b.http_only(c.http_only).secure(c.secure);
+                if let Some(ss) = &c.same_site {
+                    let v = match ss.as_str() {
+                        "Strict" => SS::Strict,
+                        "None" => SS::None,
+                        _ => SS::Lax,
+                    };
+                    b = b.same_site(v);
+                }
+                b.build().unwrap()
+            })
+            .collect();
         let _ = page.set_cookies(cookie_params).await;
     }
 
-    page.goto(target_url).await.map_err(|e| SessvaultError::Browser(format!("navigation failed: {e}")))?;
+    page.goto(target_url)
+        .await
+        .map_err(|e| SessvaultError::Browser(format!("navigation failed: {e}")))?;
     tokio::time::sleep(Duration::from_millis(1000)).await;
 
     // Run steps
     super::actions::run_steps(&page, steps).await?;
 
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    let final_url = page.url().await.map_err(|e| SessvaultError::Browser(e.to_string()))?.unwrap_or_else(|| target_url.to_string());
-    let final_parsed = Url::parse(&final_url).map_err(|e| SessvaultError::InvalidUrl(e.to_string()))?;
-    if !policy::is_allowed(&final_parsed, allowed_domains) {
-        guard.abort(); auth_guard.abort(); handler_task.abort();
-        let mut browser = browser; let _ = browser.close().await;
-        return Err(SessvaultError::PolicyDenied(format!("final url '{}' not in allowed domains", final_url)));
-    }
-    let html: String = page.evaluate("document.documentElement.outerHTML").await
+    let final_url = page
+        .url()
+        .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?
-        .into_value().unwrap_or_default();
+        .unwrap_or_else(|| target_url.to_string());
+    let final_parsed =
+        Url::parse(&final_url).map_err(|e| SessvaultError::InvalidUrl(e.to_string()))?;
+    if !policy::is_allowed(&final_parsed, allowed_domains) {
+        guard.abort();
+        auth_guard.abort();
+        handler_task.abort();
+        let mut browser = browser;
+        let _ = browser.close().await;
+        return Err(SessvaultError::PolicyDenied(format!(
+            "final url '{}' not in allowed domains",
+            final_url
+        )));
+    }
+    let html: String = page
+        .evaluate("document.documentElement.outerHTML")
+        .await
+        .map_err(|e| SessvaultError::Browser(e.to_string()))?
+        .into_value()
+        .unwrap_or_default();
     // Best-effort: visit known origins to capture localStorage
     for origin_state in state.origins.iter().take(5) {
         if let Ok(origin_url) = Url::parse(&origin_state.origin) {
-            if !policy::is_allowed(&origin_url, allowed_domains) { continue; }
+            if !policy::is_allowed(&origin_url, allowed_domains) {
+                continue;
+            }
             let origin = origin_url.origin().ascii_serialization();
-            let final_origin = Url::parse(&final_url).ok().map(|u| u.origin().ascii_serialization());
-            if final_origin.as_deref() == Some(&origin) { continue; }
+            let final_origin = Url::parse(&final_url)
+                .ok()
+                .map(|u| u.origin().ascii_serialization());
+            if final_origin.as_deref() == Some(&origin) {
+                continue;
+            }
             if let Ok(p) = browser.new_page("about:blank").await {
                 install_page_guard(&p, allowed_domains).await;
                 let _ = tokio::time::timeout(Duration::from_secs(5), p.goto(origin.as_str())).await;
@@ -517,8 +685,17 @@ pub async fn run_session_steps_with_session(
             }
         }
     }
-    let new_state = snapshot_state(&browser, allowed_domains).await.unwrap_or_else(|_| state.clone());
-    guard.abort(); auth_guard.abort(); handler_task.abort();
-    let mut browser = browser; let _ = browser.close().await;
-    Ok(FetchResult { html, final_url, state: new_state })
+    let new_state = snapshot_state(&browser, allowed_domains)
+        .await
+        .unwrap_or_else(|_| state.clone());
+    guard.abort();
+    auth_guard.abort();
+    handler_task.abort();
+    let mut browser = browser;
+    let _ = browser.close().await;
+    Ok(FetchResult {
+        html,
+        final_url,
+        state: new_state,
+    })
 }

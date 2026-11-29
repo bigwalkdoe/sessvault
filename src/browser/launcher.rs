@@ -76,7 +76,9 @@ pub fn discover_browser() -> Result<PathBuf> {
             }
         }
     }
-    Err(SessvaultError::Browser("no Chrome/Chromium binary found".into()))
+    Err(SessvaultError::Browser(
+        "no Chrome/Chromium binary found".into(),
+    ))
 }
 
 pub fn build_launch_args(headless: bool, user_data_dir: &Path, stealth: bool) -> Vec<String> {
