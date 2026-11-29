@@ -8,6 +8,7 @@ use chromiumoxide::cdp::browser_protocol::fetch::{
     EventRequestPaused, FailRequestParams, RequestPattern, RequestStage,
 };
 use chromiumoxide::cdp::browser_protocol::network::{CookieParam, ErrorReason};
+use chromiumoxide::cdp::browser_protocol::target::SetAutoAttachParams;
 use chromiumoxide::page::Page;
 use futures::StreamExt;
 use std::collections::BTreeMap;
@@ -276,6 +277,18 @@ pub async fn fetch_with_session(
         .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?;
 
+    // Best-effort: auto-attach to OOPIF/worker targets so they appear in pages().
+    let _ = browser
+        .execute(
+            SetAutoAttachParams::builder()
+                .auto_attach(true)
+                .wait_for_debugger_on_start(false)
+                .flatten(true)
+                .build()
+                .map_err(SessvaultError::Browser)?,
+        )
+        .await;
+
     // Install request guard for domain allowlist
     let allowed = allowed_domains.to_vec();
     let guard_page = page.clone();
@@ -399,8 +412,52 @@ pub async fn fetch_with_session(
         let _ = page.set_cookies(cookie_params).await;
     }
 
-    // Navigate
-    if let Err(e) = page.goto(target_url).await {
+    // Navigate with best-effort guard installation for newly attached targets/OOPIF pages.
+    let mut seen_targets = std::collections::HashSet::new();
+    seen_targets.insert(page.target_id().as_ref().to_string());
+    let nav_result = {
+        let goto_fut = page.goto(target_url);
+        tokio::pin!(goto_fut);
+        let mut nav_done = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                res = &mut goto_fut, if nav_done.is_none() => {
+                    nav_done = Some(res);
+                }
+                _ = tick.tick() => {
+                    if let Ok(pages) = browser.pages().await {
+                        for p in pages {
+                            let id = p.target_id().as_ref().to_string();
+                            if seen_targets.insert(id) {
+                                install_page_guard(&p, allowed_domains).await;
+                            }
+                        }
+                    }
+                    if nav_done.is_some() {
+                        break;
+                    }
+                }
+            }
+            if nav_done.is_some() {
+                // one more drain pass after nav completes
+                if let Ok(pages) = browser.pages().await {
+                    for p in pages {
+                        let id = p.target_id().as_ref().to_string();
+                        if seen_targets.insert(id) {
+                            install_page_guard(&p, allowed_domains).await;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        nav_done.unwrap_or(Err(chromiumoxide::error::CdpError::msg(
+            "navigation missing result",
+        )))
+    };
+    if let Err(e) = nav_result {
         guard.abort();
         auth_guard.abort();
         handler_task.abort();
@@ -520,6 +577,18 @@ pub async fn run_session_steps_with_session(
         .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?;
 
+    // Best-effort: auto-attach to OOPIF/worker targets so they appear in pages().
+    let _ = browser
+        .execute(
+            SetAutoAttachParams::builder()
+                .auto_attach(true)
+                .wait_for_debugger_on_start(false)
+                .flatten(true)
+                .build()
+                .map_err(SessvaultError::Browser)?,
+        )
+        .await;
+
     // Request guard
     let allowed = allowed_domains.to_vec();
     let guard_page = page.clone();
@@ -631,9 +700,51 @@ pub async fn run_session_steps_with_session(
         let _ = page.set_cookies(cookie_params).await;
     }
 
-    page.goto(target_url)
-        .await
-        .map_err(|e| SessvaultError::Browser(format!("navigation failed: {e}")))?;
+    let mut seen_targets = std::collections::HashSet::new();
+    seen_targets.insert(page.target_id().as_ref().to_string());
+    let nav_result = {
+        let goto_fut = page.goto(target_url);
+        tokio::pin!(goto_fut);
+        let mut nav_done = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                res = &mut goto_fut, if nav_done.is_none() => { nav_done = Some(res); }
+                _ = tick.tick() => {
+                    if let Ok(pages) = browser.pages().await {
+                        for p in pages {
+                            let id = p.target_id().as_ref().to_string();
+                            if seen_targets.insert(id) { install_page_guard(&p, allowed_domains).await; }
+                        }
+                    }
+                    if nav_done.is_some() { break; }
+                }
+            }
+            if nav_done.is_some() {
+                if let Ok(pages) = browser.pages().await {
+                    for p in pages {
+                        let id = p.target_id().as_ref().to_string();
+                        if seen_targets.insert(id) {
+                            install_page_guard(&p, allowed_domains).await;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        nav_done.unwrap_or(Err(chromiumoxide::error::CdpError::msg(
+            "navigation missing result",
+        )))
+    };
+    if let Err(e) = nav_result {
+        guard.abort();
+        auth_guard.abort();
+        handler_task.abort();
+        let mut browser = browser;
+        let _ = browser.close().await;
+        return Err(SessvaultError::Browser(format!("navigation failed: {e}")));
+    }
     tokio::time::sleep(Duration::from_millis(1000)).await;
 
     // Run steps

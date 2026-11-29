@@ -306,72 +306,21 @@ fn arg_str(args: &Map<String, Value>, key: &str) -> anyhow::Result<String> {
 }
 
 pub fn sanitize_error(msg: &str) -> String {
-    // Redact obvious secret-bearing patterns and cap length
     let mut out = msg.to_string();
-    for pat in [
-        "set-cookie",
-        "Set-Cookie",
-        "authorization",
-        "Authorization",
-        "cookie",
-        "Cookie",
-        "Bearer ",
-        "bearer ",
-        "localStorage",
-        "sessionStorage",
-    ] {
-        if out.contains(pat) {
-            out = out.replace(pat, "[redacted]");
-        }
+
+    // Redact header-like sensitive values: "Authorization: ...", "Cookie: ...", "Set-Cookie: ..."
+    out = redact_header_values(&out);
+    // Redact Bearer tokens anywhere
+    out = redact_bearer_tokens(&out);
+    // Redact sensitive key=value/key: value/json "key":"value" patterns
+    out = redact_sensitive_pairs(&out);
+    // Redact obvious storage markers that may be followed by values
+    for pat in ["localStorage", "sessionStorage"] {
+        out = out.replace(pat, "[redacted]");
     }
-    // Best-effort: redact key=value where key looks sensitive
-    let lower = out.to_lowercase();
-    let mut redacted = String::new();
-    let mut i = 0;
-    let bytes = out.as_bytes();
-    while i < bytes.len() {
-        let rest_lower = &lower[i..];
-        let sensitive = [
-            "session=",
-            "token=",
-            "auth=",
-            "password=",
-            "secret=",
-            "key=",
-            "access_token=",
-            "refresh_token=",
-            "id_token=",
-            "jwt=",
-        ]
-        .iter()
-        .find(|k| rest_lower.starts_with(*k));
-        if let Some(k) = sensitive {
-            redacted.push_str(&out[i..i + k.len()]);
-            redacted.push_str("[redacted]");
-            i += k.len();
-            while i < bytes.len() {
-                let c = bytes[i] as char;
-                if c.is_whitespace()
-                    || c == ';'
-                    || c == '&'
-                    || c == '"'
-                    || c == '\''
-                    || c == ','
-                    || c == ')'
-                {
-                    break;
-                }
-                i += 1;
-            }
-        } else {
-            let ch = out[i..].chars().next().unwrap();
-            redacted.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out = redacted;
-    // Redact long hex strings (32+ chars) that look like keys/tokens
-    out = redact_long_hex(&out);
+    // Redact long hex/base64url token-like strings
+    out = redact_long_secrets(&out);
+
     if out.len() > 500 {
         out.truncate(500);
         out.push_str("...");
@@ -379,15 +328,202 @@ pub fn sanitize_error(msg: &str) -> String {
     out
 }
 
-fn redact_long_hex(s: &str) -> String {
+fn redact_header_values(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &lower[i..];
+        let header = ["set-cookie:", "authorization:", "cookie:", "x-api-key:"]
+            .iter()
+            .find(|h| rest.starts_with(*h));
+        if let Some(h) = header {
+            out.push_str("[redacted-header]: [redacted]");
+            i += h.len();
+            // skip value until line break
+            while i < s.len() {
+                let ch = s[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+                if ch == '\n' || ch == '\r' {
+                    out.push(ch);
+                    break;
+                }
+            }
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn redact_bearer_tokens(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &lower[i..];
+        if rest.starts_with("bearer ") {
+            out.push_str("[redacted-bearer]");
+            i += "bearer ".len();
+            while i < s.len() {
+                let ch = s[i..].chars().next().unwrap();
+                if ch.is_whitespace()
+                    || ch == '"'
+                    || ch == '\''
+                    || ch == ','
+                    || ch == ';'
+                    || ch == ')'
+                {
+                    break;
+                }
+                i += ch.len_utf8();
+            }
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn is_sensitive_key(key: &str) -> bool {
+    matches!(
+        key,
+        "session"
+            | "token"
+            | "auth"
+            | "password"
+            | "secret"
+            | "key"
+            | "access_token"
+            | "refresh_token"
+            | "id_token"
+            | "jwt"
+            | "api_key"
+            | "apikey"
+            | "cookie"
+            | "set-cookie"
+            | "authorization"
+    )
+}
+
+fn redact_sensitive_pairs(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let lower = s.to_lowercase();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = s[i..].chars().next().unwrap();
+        if ch.is_ascii_alphabetic() || ch == '_' || ch == '-' {
+            // read identifier
+            let start = i;
+            while i < bytes.len() {
+                let c = s[i..].chars().next().unwrap();
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' {
+                    i += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let ident = &lower[start..i];
+            // normalize key token: take last segment after dot, keep as-is
+            let key = ident.rsplit('.').next().unwrap_or(ident);
+            // look ahead for = or : or ":"
+            let mut j = i;
+            while j < bytes.len() {
+                let c = s[j..].chars().next().unwrap();
+                if c == ' ' || c == '\t' {
+                    j += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let mut is_pair = false;
+            let mut delim_len = 0;
+            if j < bytes.len() {
+                let cj = s[j..].chars().next().unwrap();
+                if cj == '=' || cj == ':' {
+                    is_pair = true;
+                    delim_len = 1;
+                }
+            }
+            if is_pair && is_sensitive_key(key) {
+                out.push_str(&s[start..i]);
+                // include whitespace between key and delim
+                out.push_str(&s[i..j + delim_len]);
+                i = j + delim_len;
+                // skip whitespace after delim
+                while i < bytes.len() {
+                    let c = s[i..].chars().next().unwrap();
+                    if c == ' ' || c == '\t' {
+                        out.push(c);
+                        i += c.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                // skip quoted or unquoted value
+                if i < bytes.len() {
+                    let q = s[i..].chars().next().unwrap();
+                    if q == '"' || q == '\'' {
+                        out.push(q);
+                        i += q.len_utf8();
+                        out.push_str("[redacted]");
+                        while i < bytes.len() {
+                            let c = s[i..].chars().next().unwrap();
+                            i += c.len_utf8();
+                            if c == q {
+                                out.push(c);
+                                break;
+                            }
+                            if c == '\\' && i < bytes.len() {
+                                let n = s[i..].chars().next().unwrap();
+                                i += n.len_utf8();
+                            }
+                        }
+                    } else {
+                        out.push_str("[redacted]");
+                        while i < bytes.len() {
+                            let c = s[i..].chars().next().unwrap();
+                            if c.is_whitespace()
+                                || c == ';'
+                                || c == '&'
+                                || c == ','
+                                || c == ')'
+                                || c == '}'
+                                || c == ']'
+                            {
+                                break;
+                            }
+                            i += c.len_utf8();
+                        }
+                    }
+                } else {
+                    out.push_str("[redacted]");
+                }
+            } else {
+                out.push_str(&s[start..i]);
+            }
+        } else {
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn redact_long_secrets(s: &str) -> String {
     let mut out = String::new();
     let mut buf = String::new();
     for ch in s.chars() {
-        if ch.is_ascii_hexdigit() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
             buf.push(ch);
         } else {
-            if buf.len() >= 32 {
-                out.push_str("[redacted-hex]");
+            if is_secret_token(&buf) {
+                out.push_str("[redacted-token]");
             } else {
                 out.push_str(&buf);
             }
@@ -395,12 +531,26 @@ fn redact_long_hex(s: &str) -> String {
             out.push(ch);
         }
     }
-    if buf.len() >= 32 {
-        out.push_str("[redacted-hex]");
+    if is_secret_token(&buf) {
+        out.push_str("[redacted-token]");
     } else {
         out.push_str(&buf);
     }
     out
+}
+
+fn is_secret_token(s: &str) -> bool {
+    if s.len() < 40 {
+        return false;
+    }
+    let has_hex = s.chars().all(|c| c.is_ascii_hexdigit());
+    let has_b64ish = s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+    let digit_count = s.chars().filter(|c| c.is_ascii_digit()).count();
+    let alpha_count = s.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    // Long pure hex is very likely a key/token/hash; mixed long base64url with both alpha+digit also likely token.
+    has_hex || (has_b64ish && digit_count > 0 && alpha_count > 0)
 }
 
 pub async fn run(write_enabled: bool) -> anyhow::Result<()> {
@@ -444,5 +594,24 @@ mod tests {
         assert!(!out.contains("xyz&") || !out.contains("xyz"));
         assert!(!out.contains("0123456789abcdef0123456789abcdef0123456789abcdef"));
         assert!(out.contains("[redacted"));
+    }
+
+    #[test]
+    fn redacts_bearer_and_json_secret_values() {
+        let msg = r#"upstream error: Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig {"access_token":"supersecretvalue","password":"pw123"}"#;
+        let out = sanitize_error(msg);
+        assert!(!out.contains("supersecretvalue"));
+        assert!(!out.contains("pw123"));
+        assert!(!out.contains("eyJhbGciOiJIUzI1NiJ9.secret.sig"));
+        assert!(!out.to_lowercase().contains("bearer eyj"));
+    }
+
+    #[test]
+    fn redacts_long_token_like_strings() {
+        let token = "A".repeat(24) + &"0123456789".repeat(4); // 64 chars mixed alpha+digit
+        let msg = format!("cdp error: {token}");
+        let out = sanitize_error(&msg);
+        assert!(!out.contains(&token));
+        assert!(out.contains("[redacted-token]"));
     }
 }
