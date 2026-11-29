@@ -137,6 +137,8 @@ cargo test -q
 cargo test -- --ignored --nocapture
 ```
 
+See [`docs/SMOKE.md`](docs/SMOKE.md) for local and manual third-party OpenCode smoke procedures.
+
 ## License
 
 MIT

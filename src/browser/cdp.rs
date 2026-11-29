@@ -7,7 +7,9 @@ use chromiumoxide::cdp::browser_protocol::fetch::{
     ContinueWithAuthParams, EnableParams as FetchEnableParams, EventAuthRequired,
     EventRequestPaused, FailRequestParams, RequestPattern, RequestStage,
 };
-use chromiumoxide::cdp::browser_protocol::network::{CookieParam, ErrorReason};
+use chromiumoxide::cdp::browser_protocol::network::{
+    CookieParam, ErrorReason, SetBypassServiceWorkerParams,
+};
 use chromiumoxide::cdp::browser_protocol::target::SetAutoAttachParams;
 use chromiumoxide::page::Page;
 use futures::StreamExt;
@@ -187,6 +189,7 @@ pub struct FetchResult {
 async fn install_page_guard(page: &Page, allowed_domains: &[String]) {
     let allowed = allowed_domains.to_vec();
     let gp = page.clone();
+    let _ = page.execute(SetBypassServiceWorkerParams::new(true)).await;
     if let Ok(mut pev) = page.event_listener::<EventRequestPaused>().await {
         tokio::spawn(async move {
             while let Some(ev) = pev.next().await {
@@ -325,6 +328,7 @@ pub async fn fetch_with_session(
     });
 
     // Enable Fetch interception
+    let _ = page.execute(SetBypassServiceWorkerParams::new(true)).await;
     let patterns = vec![
         RequestPattern::builder()
             .url_pattern("*")
@@ -466,12 +470,28 @@ pub async fn fetch_with_session(
         return Err(SessvaultError::Browser(format!("navigation failed: {e}")));
     }
 
-    // Wait for selector or settle
+    // Wait for selector or settle, while installing guards on late-attached targets.
     if let Some(sel) = wait_for_selector {
         let _ = tokio::time::timeout(Duration::from_secs(10), page.find_element(sel)).await;
     }
     let wait_ms = wait_ms.min(15_000);
-    tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+    loop {
+        if let Ok(pages) = browser.pages().await {
+            for p in pages {
+                let id = p.target_id().as_ref().to_string();
+                if seen_targets.insert(id) {
+                    install_page_guard(&p, allowed_domains).await;
+                }
+            }
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let remain = deadline.saturating_duration_since(now);
+        tokio::time::sleep(std::cmp::min(remain, Duration::from_millis(250))).await;
+    }
 
     // Validate final URL
     let final_url = page
@@ -616,6 +636,7 @@ pub async fn run_session_steps_with_session(
             }
         }
     });
+    let _ = page.execute(SetBypassServiceWorkerParams::new(true)).await;
     let patterns = vec![
         RequestPattern::builder()
             .url_pattern("*")
@@ -745,7 +766,26 @@ pub async fn run_session_steps_with_session(
         let _ = browser.close().await;
         return Err(SessvaultError::Browser(format!("navigation failed: {e}")));
     }
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1000);
+    loop {
+        if let Ok(pages) = browser.pages().await {
+            for p in pages {
+                let id = p.target_id().as_ref().to_string();
+                if seen_targets.insert(id) {
+                    install_page_guard(&p, allowed_domains).await;
+                }
+            }
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        tokio::time::sleep(std::cmp::min(
+            deadline.saturating_duration_since(now),
+            Duration::from_millis(250),
+        ))
+        .await;
+    }
 
     // Run steps
     super::actions::run_steps(&page, steps).await?;
