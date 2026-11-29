@@ -186,6 +186,166 @@ pub struct FetchResult {
     pub state: VaultStorageState,
 }
 
+async fn raw_send(
+    ws: &mut async_tungstenite::WebSocketStream<async_tungstenite::tokio::ConnectStream>,
+    id: &mut i64,
+    method: &str,
+    params: serde_json::Value,
+    session_id: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut msg = serde_json::json!({"id": *id, "method": method, "params": params});
+    if let Some(sid) = session_id {
+        msg["sessionId"] = serde_json::Value::String(sid.to_string());
+    }
+    *id += 1;
+    ws.send(async_tungstenite::tungstenite::Message::Text(
+        msg.to_string().into(),
+    ))
+    .await?;
+    Ok(())
+}
+
+fn spawn_raw_cdp_fetch_guard(
+    debug_ws_url: String,
+    allowed_domains: Vec<String>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let _ = run_raw_cdp_fetch_guard(debug_ws_url, allowed_domains).await;
+    })
+}
+
+async fn run_raw_cdp_fetch_guard(
+    debug_ws_url: String,
+    allowed_domains: Vec<String>,
+) -> anyhow::Result<()> {
+    use async_tungstenite::tokio::connect_async;
+    use async_tungstenite::tungstenite::Message;
+
+    let (mut ws, _) = connect_async(&debug_ws_url).await?;
+    let mut next_id: i64 = 1;
+
+    raw_send(
+        &mut ws,
+        &mut next_id,
+        "Target.setAutoAttach",
+        serde_json::json!({
+            "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true
+        }),
+        None,
+    )
+    .await?;
+    raw_send(
+        &mut ws,
+        &mut next_id,
+        "Target.setDiscoverTargets",
+        serde_json::json!({"discover": true}),
+        None,
+    )
+    .await?;
+
+    while let Some(msg) = ws.next().await {
+        let msg = match msg {
+            Ok(Message::Text(t)) => t.to_string(),
+            Ok(Message::Close(_)) => break,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&msg) else {
+            continue;
+        };
+        let Some(method) = v.get("method").and_then(|m| m.as_str()) else {
+            continue;
+        };
+        let session_id = v.get("sessionId").and_then(|s| s.as_str());
+        let params = v.get("params").cloned().unwrap_or(serde_json::Value::Null);
+
+        match method {
+            "Target.attachedToTarget" => {
+                let sid = params
+                    .get("sessionId")
+                    .and_then(|s| s.as_str())
+                    .or_else(|| {
+                        params
+                            .pointer("/targetInfo/targetId")
+                            .and_then(|s| s.as_str())
+                    });
+                if let Some(sid) = sid {
+                    let _ = raw_send(
+                        &mut ws,
+                        &mut next_id,
+                        "Fetch.enable",
+                        serde_json::json!({
+                            "patterns": [{"urlPattern":"*", "requestStage":"Request"}],
+                            "handleAuthRequests": true
+                        }),
+                        Some(sid),
+                    )
+                    .await;
+                    let _ = raw_send(
+                        &mut ws,
+                        &mut next_id,
+                        "Network.setBypassServiceWorker",
+                        serde_json::json!({"bypass": true}),
+                        Some(sid),
+                    )
+                    .await;
+                }
+            }
+            "Fetch.requestPaused" => {
+                let req_url = params
+                    .pointer("/request/url")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("");
+                let req_id = params
+                    .get("requestId")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or("");
+                let allowed = Url::parse(req_url)
+                    .map(|u| policy::is_allowed(&u, &allowed_domains))
+                    .unwrap_or(false);
+                if allowed {
+                    let _ = raw_send(
+                        &mut ws,
+                        &mut next_id,
+                        "Fetch.continueRequest",
+                        serde_json::json!({"requestId": req_id}),
+                        session_id,
+                    )
+                    .await;
+                } else {
+                    let _ = raw_send(
+                        &mut ws,
+                        &mut next_id,
+                        "Fetch.failRequest",
+                        serde_json::json!({"requestId": req_id, "errorReason": "BlockedByClient"}),
+                        session_id,
+                    )
+                    .await;
+                }
+            }
+            "Fetch.authRequired" => {
+                let req_id = params
+                    .get("requestId")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or("");
+                let _ = raw_send(
+                    &mut ws,
+                    &mut next_id,
+                    "Fetch.continueWithAuth",
+                    serde_json::json!({
+                        "requestId": req_id,
+                        "authChallengeResponse": {"response": "CancelAuth"}
+                    }),
+                    session_id,
+                )
+                .await;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 async fn install_page_guard(page: &Page, allowed_domains: &[String]) {
     let allowed = allowed_domains.to_vec();
     let gp = page.clone();
@@ -274,6 +434,10 @@ pub async fn fetch_with_session(
         .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?;
     let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
+    let raw_guard = spawn_raw_cdp_fetch_guard(
+        browser.websocket_address().clone(),
+        allowed_domains.to_vec(),
+    );
 
     let page = browser
         .new_page("about:blank")
@@ -465,6 +629,7 @@ pub async fn fetch_with_session(
         guard.abort();
         auth_guard.abort();
         handler_task.abort();
+        raw_guard.abort();
         let mut browser = browser;
         let _ = browser.close().await;
         return Err(SessvaultError::Browser(format!("navigation failed: {e}")));
@@ -505,6 +670,7 @@ pub async fn fetch_with_session(
         guard.abort();
         auth_guard.abort();
         handler_task.abort();
+        raw_guard.abort();
         let mut browser = browser;
         let _ = browser.close().await;
         return Err(SessvaultError::PolicyDenied(format!(
@@ -551,6 +717,7 @@ pub async fn fetch_with_session(
     guard.abort();
     auth_guard.abort();
     handler_task.abort();
+    raw_guard.abort();
     let mut browser = browser;
     let _ = browser.close().await;
 
@@ -592,6 +759,10 @@ pub async fn run_session_steps_with_session(
         .await
         .map_err(|e| SessvaultError::Browser(e.to_string()))?;
     let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
+    let raw_guard = spawn_raw_cdp_fetch_guard(
+        browser.websocket_address().clone(),
+        allowed_domains.to_vec(),
+    );
     let page = browser
         .new_page("about:blank")
         .await
@@ -762,6 +933,7 @@ pub async fn run_session_steps_with_session(
         guard.abort();
         auth_guard.abort();
         handler_task.abort();
+        raw_guard.abort();
         let mut browser = browser;
         let _ = browser.close().await;
         return Err(SessvaultError::Browser(format!("navigation failed: {e}")));
@@ -802,6 +974,7 @@ pub async fn run_session_steps_with_session(
         guard.abort();
         auth_guard.abort();
         handler_task.abort();
+        raw_guard.abort();
         let mut browser = browser;
         let _ = browser.close().await;
         return Err(SessvaultError::PolicyDenied(format!(
@@ -842,6 +1015,7 @@ pub async fn run_session_steps_with_session(
     guard.abort();
     auth_guard.abort();
     handler_task.abort();
+    raw_guard.abort();
     let mut browser = browser;
     let _ = browser.close().await;
     Ok(FetchResult {
