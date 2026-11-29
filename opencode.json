@@ -1,0 +1,10 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "sessvault": {
+      "type": "local",
+      "command": ["cargo", "run", "--quiet", "--", "serve"],
+      "enabled": true
+    }
+  }
+}

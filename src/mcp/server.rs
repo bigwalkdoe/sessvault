@@ -1,0 +1,359 @@
+use crate::browser;
+use crate::extract;
+use crate::policy;
+use crate::vault;
+use rmcp::{
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
+    model::*,
+    service::RequestContext,
+};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct SessvaultServer {
+    write_enabled: bool,
+}
+
+impl SessvaultServer {
+    pub fn new(write_enabled: bool) -> Self {
+        Self { write_enabled }
+    }
+
+    fn tool_list_sessions(&self) -> Tool {
+        Tool::new(
+            "list_sessions",
+            "List available authenticated browser session profiles, their allowed domains, and expiration status. Never returns raw cookies or tokens.",
+            Arc::new(Map::from_iter([
+                ("type".to_string(), Value::String("object".to_string())),
+                ("properties".to_string(), json!({})),
+            ])),
+        )
+        .with_annotations(ToolAnnotations::new().read_only(true))
+    }
+
+    fn tool_fetch_session_page(&self) -> Tool {
+        Tool::new(
+            "fetch_session_page",
+            "Fetch an authenticated web page using a stored session profile and return clean, token-compressed Markdown or extracted links.",
+            Arc::new(schema_fetch_session_page()),
+        )
+        .with_annotations(ToolAnnotations::new().read_only(true))
+    }
+
+    fn tool_run_session_steps(&self) -> Tool {
+        Tool::new(
+            "run_session_steps",
+            "Execute a bounded sequence of UI actions (click, fill, press, wait) inside an authenticated session and return the resulting Markdown snapshot.",
+            Arc::new(schema_run_session_steps()),
+        )
+        .with_annotations(ToolAnnotations::new().read_only(false).destructive(true))
+    }
+
+    fn all_tools(&self) -> Vec<Tool> {
+        let mut tools = vec![self.tool_list_sessions(), self.tool_fetch_session_page()];
+        if self.write_enabled {
+            tools.push(self.tool_run_session_steps());
+        }
+        tools
+    }
+}
+
+fn schema_fetch_session_page() -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("type".into(), json!("object"));
+    m.insert("required".into(), json!(["profile", "url"]));
+    m.insert("properties".into(), json!({
+        "profile": { "type": "string", "description": "Name of the stored session profile" },
+        "url": { "type": "string", "description": "Target URL (must match profile's allowed_domains)" },
+        "wait_for_selector": { "type": "string", "description": "Optional CSS selector to wait for before extracting content" },
+        "wait_ms": { "type": "integer", "default": 1500, "maximum": 15000, "description": "Extra settle delay after load in milliseconds" },
+        "format": { "type": "string", "enum": ["markdown", "links"], "default": "markdown" },
+        "max_chars": { "type": "integer", "default": 32000, "description": "Truncate output cleanly at character budget" }
+    }));
+    m
+}
+
+fn schema_run_session_steps() -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("type".into(), json!("object"));
+    m.insert("required".into(), json!(["profile", "url", "steps"]));
+    m.insert("properties".into(), json!({
+        "profile": { "type": "string" },
+        "url": { "type": "string" },
+        "steps": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "action": { "type": "string", "enum": ["click", "fill", "press", "wait"] },
+                    "selector": { "type": "string" },
+                    "value": { "type": "string" },
+                    "ms": { "type": "integer", "maximum": 10000 }
+                }
+            }
+        }
+    }));
+    m
+}
+
+impl ServerHandler for SessvaultServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .build(),
+        )
+        .with_server_info(Implementation::new("sessvault", env!("CARGO_PKG_VERSION")))
+        .with_instructions("sessvault provides authenticated, read-safe web access via stored browser session profiles. Use list_sessions to discover profiles, then fetch_session_page to retrieve content.")
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        Ok(ListToolsResult {
+            tools: self.all_tools(),
+            next_cursor: None,
+            ..Default::default()
+        })
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let name = request.name.as_ref();
+        let args = request.arguments.unwrap_or_default();
+        let res: anyhow::Result<String> = match name {
+            "list_sessions" => self.handle_list_sessions().await,
+            "fetch_session_page" => self.handle_fetch_session_page(args).await,
+            "run_session_steps" if self.write_enabled => self.handle_run_session_steps(args).await,
+            _ => return Err(McpError::method_not_found::<CallToolRequestMethod>()),
+        };
+        match res {
+            Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(sanitize_error(&e.to_string()))]).into()),
+        }
+    }
+}
+
+impl SessvaultServer {
+    async fn handle_list_sessions(&self) -> anyhow::Result<String> {
+        let index = vault::store::read_index()?;
+        let now = vault::store::now_epoch();
+        let mut out = Vec::new();
+        for (_, p) in index.profiles {
+            let is_expired = p.earliest_expiry.map(|e| e < now).unwrap_or(false);
+            out.push(json!({
+                "name": p.name,
+                "login_url": p.login_url,
+                "allowed_domains": p.allowed_domains,
+                "created_at": p.created_at,
+                "updated_at": p.updated_at,
+                "last_used_at": p.last_used_at,
+                "earliest_expiry": p.earliest_expiry,
+                "is_expired": is_expired,
+            }));
+        }
+        Ok(serde_json::to_string_pretty(&out)?)
+    }
+
+    async fn handle_fetch_session_page(&self, args: Map<String, Value>) -> anyhow::Result<String> {
+        let profile = arg_str(&args, "profile")?;
+        let url = arg_str(&args, "url")?;
+        let wait_for_selector = args.get("wait_for_selector").and_then(|v| v.as_str());
+        let wait_ms = args.get("wait_ms").and_then(|v| v.as_u64()).unwrap_or(1500).min(15000);
+        let format = args.get("format").and_then(|v| v.as_str()).unwrap_or("markdown");
+        let max_chars = args.get("max_chars").and_then(|v| v.as_u64()).unwrap_or(32000) as usize;
+
+        vault::store::validate_profile_name(&profile)?;
+        let index = vault::store::read_index()?;
+        let meta = index.profiles.get(&profile).ok_or_else(|| anyhow::anyhow!("profile not found: {}", profile))?;
+        let parsed = policy::parse_url(&url)?;
+        if !policy::is_allowed(&parsed, &meta.allowed_domains) {
+            return Err(anyhow::anyhow!("policy denied: url '{}' not in allowed domains", url));
+        }
+
+        let state = vault::store::read_profile(&profile)?;
+        let fetch = tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            browser::cdp::fetch_with_session(&url, &meta.allowed_domains, &state, wait_for_selector, wait_ms),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("timeout after 45s"))??;
+
+        // Write back refreshed state
+        vault::store::write_profile_atomic(&profile, &fetch.state)?;
+        let mut index = vault::store::read_index()?;
+        if let Some(p) = index.profiles.get_mut(&profile) {
+            p.last_used_at = Some(vault::store::now_epoch());
+            p.updated_at = vault::store::now_epoch();
+            p.earliest_expiry = fetch.state.cookies.iter().filter_map(|c| c.expires).filter(|e| *e > 0.0).map(|e| e as i64).min();
+        }
+        vault::store::write_index_atomic(&index)?;
+
+        let out = match format {
+            "links" => extract::markdown::html_to_links(&fetch.html, &fetch.final_url, max_chars),
+            _ => extract::markdown::html_to_markdown(&fetch.html, max_chars),
+        };
+        Ok(format!("URL: {}\n\n{}", fetch.final_url, out))
+    }
+
+    async fn handle_run_session_steps(&self, args: Map<String, Value>) -> anyhow::Result<String> {
+        let profile = arg_str(&args, "profile")?;
+        let url = arg_str(&args, "url")?;
+        let steps_val = args.get("steps").cloned().ok_or_else(|| anyhow::anyhow!("missing steps"))?;
+        let steps: Vec<crate::browser::actions::Step> = serde_json::from_value(steps_val)
+            .map_err(|e| anyhow::anyhow!("invalid steps: {e}"))?;
+        if steps.len() > 20 {
+            return Err(anyhow::anyhow!("too many steps (max 20)"));
+        }
+
+        vault::store::validate_profile_name(&profile)?;
+        let index = vault::store::read_index()?;
+        let meta = index.profiles.get(&profile).ok_or_else(|| anyhow::anyhow!("profile not found: {}", profile))?;
+        let parsed = policy::parse_url(&url)?;
+        if !policy::is_allowed(&parsed, &meta.allowed_domains) {
+            return Err(anyhow::anyhow!("policy denied: url '{}' not in allowed domains", url));
+        }
+
+        let state = vault::store::read_profile(&profile)?;
+        let fetch = tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            crate::browser::cdp::run_session_steps_with_session(&url, &meta.allowed_domains, &state, &steps),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("timeout after 45s"))??;
+
+        vault::store::write_profile_atomic(&profile, &fetch.state)?;
+        let mut index = vault::store::read_index()?;
+        if let Some(p) = index.profiles.get_mut(&profile) {
+            p.last_used_at = Some(vault::store::now_epoch());
+            p.updated_at = vault::store::now_epoch();
+            p.earliest_expiry = fetch.state.cookies.iter().filter_map(|c| c.expires).filter(|e| *e > 0.0).map(|e| e as i64).min();
+        }
+        vault::store::write_index_atomic(&index)?;
+
+        let out = extract::markdown::html_to_markdown(&fetch.html, 32000);
+        Ok(format!("URL: {}\n\n{}", fetch.final_url, out))
+    }
+}
+
+fn arg_str(args: &Map<String, Value>, key: &str) -> anyhow::Result<String> {
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| anyhow::anyhow!("missing or invalid argument: {}", key))
+}
+
+pub fn sanitize_error(msg: &str) -> String {
+    // Redact obvious secret-bearing patterns and cap length
+    let mut out = msg.to_string();
+    for pat in [
+        "set-cookie", "Set-Cookie", "authorization", "Authorization",
+        "cookie", "Cookie", "Bearer ", "bearer ",
+        "localStorage", "sessionStorage",
+    ] {
+        if out.contains(pat) {
+            out = out.replace(pat, "[redacted]");
+        }
+    }
+    // Best-effort: redact key=value where key looks sensitive
+    let lower = out.to_lowercase();
+    let mut redacted = String::new();
+    let mut i = 0;
+    let bytes = out.as_bytes();
+    while i < bytes.len() {
+        let rest_lower = &lower[i..];
+        let sensitive = [
+            "session=", "token=", "auth=", "password=", "secret=", "key=",
+            "access_token=", "refresh_token=", "id_token=", "jwt=",
+        ]
+        .iter()
+        .find(|k| rest_lower.starts_with(*k));
+        if let Some(k) = sensitive {
+            redacted.push_str(&out[i..i + k.len()]);
+            redacted.push_str("[redacted]");
+            i += k.len();
+            while i < bytes.len() {
+                let c = bytes[i] as char;
+                if c.is_whitespace() || c == ';' || c == '&' || c == '"' || c == '\'' || c == ',' || c == ')' { break; }
+                i += 1;
+            }
+        } else {
+            let ch = out[i..].chars().next().unwrap();
+            redacted.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out = redacted;
+    // Redact long hex strings (32+ chars) that look like keys/tokens
+    out = redact_long_hex(&out);
+    if out.len() > 500 {
+        out.truncate(500);
+        out.push_str("...");
+    }
+    out
+}
+
+fn redact_long_hex(s: &str) -> String {
+    let mut out = String::new();
+    let mut buf = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_hexdigit() {
+            buf.push(ch);
+        } else {
+            if buf.len() >= 32 { out.push_str("[redacted-hex]"); } else { out.push_str(&buf); }
+            buf.clear();
+            out.push(ch);
+        }
+    }
+    if buf.len() >= 32 { out.push_str("[redacted-hex]"); } else { out.push_str(&buf); }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_error;
+
+    #[test]
+    fn redacts_cookie_and_auth_headers() {
+        let msg = "failed: Set-Cookie: session=abc; Authorization: Bearer secret";
+        let out = sanitize_error(msg);
+        assert!(!out.contains("Set-Cookie"));
+        assert!(!out.contains("Authorization"));
+        assert!(!out.contains("Bearer "));
+        assert!(out.contains("[redacted]"));
+    }
+
+    #[test]
+    fn truncates_long_errors() {
+        let msg = "x".repeat(1000);
+        let out = sanitize_error(&msg);
+        assert!(out.len() <= 503);
+        assert!(out.ends_with("..."));
+    }
+
+    #[test]
+    fn redacts_sensitive_kv_and_hex() {
+        let msg = "err token=abc123def456 access_token=xyz&ok=1 secret=0123456789abcdef0123456789abcdef0123456789abcdef";
+        let out = sanitize_error(msg);
+        assert!(!out.contains("abc123def456"));
+        assert!(!out.contains("xyz&") || !out.contains("xyz"));
+        assert!(!out.contains("0123456789abcdef0123456789abcdef0123456789abcdef"));
+        assert!(out.contains("[redacted"));
+    }
+}
+
+pub async fn run(write_enabled: bool) -> anyhow::Result<()> {
+    let server = SessvaultServer::new(write_enabled);
+    let transport = rmcp::transport::io::stdio();
+    let running = server.serve(transport).await.map_err(|e| anyhow::anyhow!("MCP serve error: {e}"))?;
+    running.waiting().await?;
+    Ok(())
+}
