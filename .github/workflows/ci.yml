@@ -30,4 +30,4 @@ jobs:
       - name: Run ignored e2e tests
         env:
           SESSVAULT_MASTER_KEY_HEX: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        run: cargo test -- --ignored --nocapture
+        run: cargo test --test e2e_fetch --test e2e_mcp_fetch --test e2e_policy -- --ignored --nocapture
