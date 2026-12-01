@@ -1,1 +1,5 @@
 /target
+
+.secrets.baseline
+docs/codebase-notes.md
+docs/superpowers/

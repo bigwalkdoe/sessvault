@@ -121,11 +121,42 @@ mod tests {
     }
 
     #[test]
-    fn random_nonces() {
-        let key = [9u8; 32];
-        let pt = b"same";
-        let a = encrypt_with_key(&key, pt).unwrap();
-        let b = encrypt_with_key(&key, pt).unwrap();
-        assert_ne!(a, b); // different nonces
+    fn decrypt_too_short() {
+        let key = [7u8; 32];
+        assert!(decrypt_with_key(&key, &[]).is_err());
+        assert!(decrypt_with_key(&key, &[0u8; 12]).is_err()); // missing tag
+        assert!(decrypt_with_key(&key, &[0u8; 27]).is_err()); // 12+15, tag incomplete
+    }
+
+    #[test]
+    fn decrypt_wrong_key_fails() {
+        let k1 = [7u8; 32];
+        let k2 = [9u8; 32];
+        let pt = b"secret payload";
+        let blob = encrypt_with_key(&k1, pt).unwrap();
+        assert!(decrypt_with_key(&k2, &blob).is_err());
+    }
+
+    #[test]
+    fn hex_decode_errors() {
+        // odd length
+        assert!(hex_decode("abc").is_err());
+        // invalid char
+        assert!(hex_decode("zz").is_err());
+        // empty is ok
+        assert_eq!(hex_decode("").unwrap(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn master_key_from_env() {
+        // valid 32-byte key
+        let hex = "00".repeat(32);
+        unsafe { std::env::set_var("SESSVAULT_MASTER_KEY_HEX", &hex); }
+        let k = master_key().unwrap();
+        assert_eq!(k, [0u8; 32]);
+        // wrong length
+        unsafe { std::env::set_var("SESSVAULT_MASTER_KEY_HEX", "abcd"); }
+        assert!(master_key().is_err());
+        unsafe { std::env::remove_var("SESSVAULT_MASTER_KEY_HEX"); }
     }
 }

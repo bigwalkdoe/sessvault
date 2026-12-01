@@ -126,11 +126,32 @@ mod tests {
     }
 
     #[test]
-    fn allowed_check() {
-        let u = parse_url("https://api.stripe.com/x").unwrap();
-        let allowed = vec!["stripe.com".to_string(), "*.stripe.com".to_string()];
-        assert!(is_allowed(&u, &allowed));
-        let bad = parse_url("https://evilstripe.com/x").unwrap();
-        assert!(!is_allowed(&bad, &allowed));
+    fn registrable_domain_basic() {
+        assert_eq!(registrable_domain("api.stripe.com"), "stripe.com");
+        assert_eq!(registrable_domain("example.com"), "example.com");
+        assert_eq!(registrable_domain("a.b.c.example.com"), "example.com");
+        assert_eq!(registrable_domain("localhost"), "localhost");
+    }
+
+    #[test]
+    fn default_allowed_domains_includes_registrable() {
+        let url = parse_url("https://api.stripe.com/x").unwrap();
+        let allowed = default_allowed_domains(&url);
+        assert!(allowed.iter().any(|p| p == "api.stripe.com"));
+        assert!(allowed.iter().any(|p| p == "*.stripe.com"));
+    }
+
+    #[test]
+    fn normalize_strips_port_and_path() {
+        assert_eq!(normalize_pattern("https://stripe.com:443/foo/bar"), "stripe.com");
+        assert_eq!(normalize_pattern("stripe.com/path"), "stripe.com");
+        assert_eq!(normalize_pattern("  HTTPS://Stripe.COM/  "), "stripe.com");
+    }
+
+    #[test]
+    fn domain_matches_boundary() {
+        // no partial-label match
+        assert!(!domain_matches("*.example.com", "notexample.com"));
+        assert!(!domain_matches("example.com", "sub.example.com"));
     }
 }

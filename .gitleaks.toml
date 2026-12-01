@@ -1,4 +1,4 @@
-# Gitleaks configuration for clipwake
+# Gitleaks configuration for sessvault
 # https://github.com/gitleaks/gitleaks
 
 [allowlist]
