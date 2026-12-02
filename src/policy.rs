@@ -143,7 +143,10 @@ mod tests {
 
     #[test]
     fn normalize_strips_port_and_path() {
-        assert_eq!(normalize_pattern("https://stripe.com:443/foo/bar"), "stripe.com");
+        assert_eq!(
+            normalize_pattern("https://stripe.com:443/foo/bar"),
+            "stripe.com"
+        );
         assert_eq!(normalize_pattern("stripe.com/path"), "stripe.com");
         assert_eq!(normalize_pattern("  HTTPS://Stripe.COM/  "), "stripe.com");
     }

@@ -151,12 +151,18 @@ mod tests {
     fn master_key_from_env() {
         // valid 32-byte key
         let hex = "00".repeat(32);
-        unsafe { std::env::set_var("SESSVAULT_MASTER_KEY_HEX", &hex); }
+        unsafe {
+            std::env::set_var("SESSVAULT_MASTER_KEY_HEX", &hex);
+        }
         let k = master_key().unwrap();
         assert_eq!(k, [0u8; 32]);
         // wrong length
-        unsafe { std::env::set_var("SESSVAULT_MASTER_KEY_HEX", "abcd"); }
+        unsafe {
+            std::env::set_var("SESSVAULT_MASTER_KEY_HEX", "abcd");
+        }
         assert!(master_key().is_err());
-        unsafe { std::env::remove_var("SESSVAULT_MASTER_KEY_HEX"); }
+        unsafe {
+            std::env::remove_var("SESSVAULT_MASTER_KEY_HEX");
+        }
     }
 }
