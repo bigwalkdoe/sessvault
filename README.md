@@ -13,6 +13,8 @@
 
 </div>
 
+MCP Registry: `mcp-name: io.github.bigwalkdoe/sessvault`
+
 ---
 
 `sessvault` captures browser login sessions (cookies + localStorage) into an encrypted local vault, then exposes domain-locked MCP tools over stdio so AI agents can fetch authenticated pages as clean Markdown without handling raw credentials.
