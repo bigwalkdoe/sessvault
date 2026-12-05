@@ -37,7 +37,7 @@ schemars = "1.2"
 
 # Extraction
 scraper = "0.29"
-htmd = "0.6"
+htmd = "0.7"
 
 # UUID for temp dirs
 uuid = { version = "1.18", features = ["v4"] }
