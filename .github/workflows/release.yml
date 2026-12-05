@@ -97,7 +97,9 @@ jobs:
   publish-mcp-registry:
     name: publish mcp registry
     runs-on: ubuntu-latest
-    needs: release
+    needs:
+      - release
+      - publish-crates-io
     permissions:
       contents: read
       id-token: write
