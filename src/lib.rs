@@ -1,3 +1,4 @@
+pub mod license;
 pub mod browser;
 pub mod error;
 pub mod extract;

@@ -42,6 +42,10 @@ enum Commands {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(e) = sessvault::license::check().await {
+        eprintln!("license error: {e}");
+        return ExitCode::FAILURE;
+    }
     let res = match cli.command {
         Commands::Auth {
             profile,

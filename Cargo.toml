@@ -43,6 +43,7 @@ htmd = "0.6"
 uuid = { version = "1.18", features = ["v4"] }
 
 futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 
 [dev-dependencies]
 tempfile = "3.23"
