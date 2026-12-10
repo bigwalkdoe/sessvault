@@ -23,7 +23,7 @@ pub async fn check() -> Result<()> {
         .context("DEVTOOLS_ENFORCE=1 but DEVTOOLS_LICENSE_KEY is not set")?;
     let server = std::env::var("LICENSE_SERVER")
         .unwrap_or_else(|_| "https://licenses.example.com".to_string());
-    let url = format!("{}/license/validate?key={}", server.trim_end_matches('/'), key);
+    let url = format!("{}/license/validate?key={}&product=sessvault", server.trim_end_matches('/'), key);
 
     let resp = reqwest::get(&url)
         .await
