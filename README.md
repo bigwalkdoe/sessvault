@@ -23,11 +23,11 @@ MCP Registry: `mcp-name: io.github.bigwalkdoe/sessvault`
 
 Agents often need to read authenticated pages (dashboards, issues, PRs, settings) but shouldn't handle raw cookies or tokens. `sessvault` keeps the session in an encrypted local vault and hands the agent only cleaned Markdown/links/metadata:
 
-- **Encrypted local vault** — AES-256-GCM at rest; master key in the OS keyring (or `SESSVAULT_MASTER_KEY_HEX` override).
-- **Domain-locked fetches** — allowlist enforced before navigation, on requests/redirects, subresources, iframes, auth challenges, and the final URL.
-- **Read-safe by default** — MCP returns Markdown/links/metadata, never raw cookies/localStorage. `run_session_steps` is only exposed with `--write`.
-- **Ephemeral browser contexts** — headless fetches use isolated temp user-data dirs and hard timeouts.
-- **Secret redaction** — MCP errors are scrubbed of headers, Bearer tokens, sensitive key/value pairs, and long hex/token strings.
+- **Encrypted local vault**, AES-256-GCM at rest; master key in the OS keyring (or `SESSVAULT_MASTER_KEY_HEX` override).
+- **Domain-locked fetches**, allowlist enforced before navigation, on requests/redirects, subresources, iframes, auth challenges, and the final URL.
+- **Read-safe by default**, MCP returns Markdown/links/metadata, never raw cookies/localStorage. `run_session_steps` is only exposed with `--write`.
+- **Ephemeral browser contexts**, headless fetches use isolated temp user-data dirs and hard timeouts.
+- **Secret redaction**, MCP errors are scrubbed of headers, Bearer tokens, sensitive key/value pairs, and long hex/token strings.
 
 ## Quickstart
 
@@ -86,11 +86,11 @@ sessvault rm <profile>
 sessvault doctor
 ```
 
-- `auth` — opens a headed browser, waits for login, captures cookies/localStorage on window close or Ctrl+C. For existing profiles, `--url` and `--allow` default to stored values.
-- `list` — shows profiles, allowed domains, expiry/status, last used. No secrets.
-- `serve` — stdio MCP server. Read-only by default; pass `--write` to expose `run_session_steps`.
-- `rm` — deletes profile metadata and the encrypted vault file.
-- `doctor` — checks browser, data dir, keyring/master key, profiles, and CDP headless launch smoke.
+- `auth`, opens a headed browser, waits for login, captures cookies/localStorage on window close or Ctrl+C. For existing profiles, `--url` and `--allow` default to stored values.
+- `list`, shows profiles, allowed domains, expiry/status, last used. No secrets.
+- `serve`, stdio MCP server. Read-only by default; pass `--write` to expose `run_session_steps`.
+- `rm`, deletes profile metadata and the encrypted vault file.
+- `doctor`, checks browser, data dir, keyring/master key, profiles, and CDP headless launch smoke.
 
 ## MCP Server Setup
 
