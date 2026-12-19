@@ -4,7 +4,7 @@
 
 **Authenticated, read-safe web session access for AI agents.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: Proprietary](https://img.shields.io/badge/License-Proprietary-blue.svg)](LICENSE)
 [![Built With Rust](https://img.shields.io/badge/built_with-Rust-CE422B.svg)](https://rust-lang.org)
 [![MCP Compatible](https://img.shields.io/badge/MCP-compatible-8A2BE2.svg)](https://modelcontextprotocol.io)
 [![AES-256-GCM](https://img.shields.io/badge/crypto-AES--256--GCM-4B5563.svg)](src/vault/crypto.rs)
@@ -199,8 +199,12 @@ See [`docs/SMOKE.md`](docs/SMOKE.md) for local and manual third-party OpenCode s
 
 ## License
 
-MIT
+Proprietary. Copyright (c) 2026 bigwalkdoe. All rights reserved.
+No use, copy, modify, distribute, or sublicense rights are granted except
+under a commercial license agreement. Commercial licenses:
+https://arcvanti-devtools.fly.dev/catalog/
 
-## License
+## Commercial License
 
-Free to use locally. For supported/licensed use, get a license at [Arcvanti Devtools](https://arcvanti-devtools.fly.dev/catalog/) — or get the [Bundle](https://arcvanti-devtools.fly.dev/catalog/) for all tools.
+Evaluate locally. For supported/production use, get a commercial license at [Arcvanti Devtools](https://arcvanti-devtools.fly.dev/catalog/) — or get the [Bundle](https://arcvanti-devtools.fly.dev/catalog/) for all tools.
+
