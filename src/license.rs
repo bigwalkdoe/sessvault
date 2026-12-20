@@ -4,7 +4,7 @@
 //! `DEVTOOLS_LICENSE_KEY` against `LICENSE_SERVER` before the CLI runs. Open
 //! source and source builds are unaffected.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -23,7 +23,11 @@ pub async fn check() -> Result<()> {
         .context("DEVTOOLS_ENFORCE=1 but DEVTOOLS_LICENSE_KEY is not set")?;
     let server = std::env::var("LICENSE_SERVER")
         .unwrap_or_else(|_| "https://licenses.example.com".to_string());
-    let url = format!("{}/license/validate?key={}&product=sessvault", server.trim_end_matches('/'), key);
+    let url = format!(
+        "{}/license/validate?key={}&product=sessvault",
+        server.trim_end_matches('/'),
+        key
+    );
 
     let resp = reqwest::get(&url)
         .await
