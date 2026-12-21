@@ -37,23 +37,32 @@ pub fn host_of(url: &Url) -> String {
     url.host_str().unwrap_or("").to_lowercase()
 }
 
-pub fn registrable_domain(host: &str) -> String {
-    let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() <= 2 {
-        host.to_string()
-    } else {
-        parts[parts.len() - 2..].join(".")
+/// Registrable domain (eTLD+1) derived from the Public Suffix List.
+///
+/// Returns `None` when the host is itself a public suffix (e.g. `co.uk`),
+/// so callers can fail closed instead of widening scope to the suffix.
+pub fn registrable_domain(host: &str) -> Option<String> {
+    let host = host.trim_end_matches('.').to_lowercase();
+    if host.is_empty() {
+        return None;
     }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Some(host);
+    }
+    psl::domain_str(&host).map(str::to_string)
 }
 
 pub fn default_allowed_domains(url: &Url) -> Vec<String> {
     let host = host_of(url);
-    let reg = registrable_domain(&host);
+    if host.is_empty() {
+        return Vec::new();
+    }
     let mut out = vec![host.clone()];
-    if reg != host {
-        out.push(format!("*.{}", reg));
-    } else {
-        out.push(format!("*.{}", host));
+    match registrable_domain(&host) {
+        Some(reg) if reg != host => out.push(format!("*.{}", reg)),
+        Some(_) => out.push(format!("*.{}", host)),
+        // Host is a public suffix itself: never widen scope (fail closed).
+        None => {}
     }
     out
 }
@@ -127,10 +136,51 @@ mod tests {
 
     #[test]
     fn registrable_domain_basic() {
-        assert_eq!(registrable_domain("api.stripe.com"), "stripe.com");
-        assert_eq!(registrable_domain("example.com"), "example.com");
-        assert_eq!(registrable_domain("a.b.c.example.com"), "example.com");
-        assert_eq!(registrable_domain("localhost"), "localhost");
+        assert_eq!(
+            registrable_domain("api.stripe.com").as_deref(),
+            Some("stripe.com")
+        );
+        assert_eq!(
+            registrable_domain("example.com").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            registrable_domain("a.b.c.example.com").as_deref(),
+            Some("example.com")
+        );
+        // Single-label hosts have no registrable domain; they stay exact-match only.
+        assert_eq!(registrable_domain("localhost"), None);
+    }
+
+    #[test]
+    fn registrable_domain_respects_public_suffix_list() {
+        assert_eq!(
+            registrable_domain("portal.example.co.uk").as_deref(),
+            Some("example.co.uk")
+        );
+        assert_eq!(
+            registrable_domain("shop.example.com.au").as_deref(),
+            Some("example.com.au")
+        );
+        assert_eq!(
+            registrable_domain("www.example.co.jp").as_deref(),
+            Some("example.co.jp")
+        );
+    }
+
+    #[test]
+    fn registrable_domain_rejects_public_suffix_hosts() {
+        assert_eq!(registrable_domain("co.uk"), None);
+        assert_eq!(registrable_domain("com"), None);
+    }
+
+    #[test]
+    fn default_allowed_domains_never_widens_to_public_suffix() {
+        let url = parse_url("https://portal.example.co.uk").unwrap();
+        let allowed = default_allowed_domains(&url);
+        assert!(allowed.iter().any(|p| p == "portal.example.co.uk"));
+        assert!(allowed.iter().any(|p| p == "*.example.co.uk"));
+        assert!(!allowed.iter().any(|p| p == "*.co.uk"));
     }
 
     #[test]
