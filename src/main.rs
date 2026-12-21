@@ -160,8 +160,9 @@ async fn cmd_list() -> anyhow::Result<()> {
             .map(fmt_epoch)
             .unwrap_or_else(|| "-".to_string());
         let domains = p.allowed_domains.join(",");
-        let domains = if domains.len() > 32 {
-            format!("{}…", &domains[..31])
+        let domains = if domains.chars().count() > 32 {
+            let truncated: String = domains.chars().take(31).collect();
+            format!("{}…", truncated)
         } else {
             domains
         };
@@ -267,10 +268,11 @@ async fn cmd_doctor() -> anyhow::Result<()> {
     }
     if ok {
         println!("doctor: ok");
+        Ok(())
     } else {
         println!("doctor: issues found");
+        anyhow::bail!("doctor checks failed")
     }
-    Ok(())
 }
 
 fn fmt_epoch(ts: i64) -> String {

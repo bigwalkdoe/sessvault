@@ -180,10 +180,11 @@ impl SessvaultServer {
             .get("format")
             .and_then(|v| v.as_str())
             .unwrap_or("markdown");
-        let max_chars = args
+        let max_chars = (args
             .get("max_chars")
             .and_then(|v| v.as_u64())
-            .unwrap_or(32000) as usize;
+            .unwrap_or(32000) as usize)
+            .min(200_000);
 
         vault::store::validate_profile_name(&profile)?;
         let index = vault::store::read_index()?;
@@ -322,7 +323,11 @@ pub fn sanitize_error(msg: &str) -> String {
     out = redact_long_secrets(&out);
 
     if out.len() > 500 {
-        out.truncate(500);
+        let mut end = 500;
+        while end > 0 && !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
         out.push_str("...");
     }
     out
@@ -584,6 +589,15 @@ mod tests {
         let out = sanitize_error(&msg);
         assert!(out.len() <= 503);
         assert!(out.ends_with("..."));
+    }
+
+    #[test]
+    fn truncates_on_utf8_boundary() {
+        // Use spaces so redact_long_secrets does not collapse the payload into a token.
+        let msg = "a b ".repeat(200) + "é" + "bbbb";
+        let out = sanitize_error(&msg);
+        assert!(out.ends_with("..."));
+        assert!(out.is_char_boundary(out.len()));
     }
 
     #[test]
