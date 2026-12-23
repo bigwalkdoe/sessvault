@@ -23,18 +23,18 @@ MCP Registry: `mcp-name: io.github.bigwalkdoe/sessvault`
 
 Agents often need to read authenticated pages (dashboards, issues, PRs, settings) but shouldn't handle raw cookies or tokens. `sessvault` keeps the session in an encrypted local vault and hands the agent only cleaned Markdown/links/metadata:
 
-- **Encrypted local vault**, AES-256-GCM at rest; master key in the OS keyring (or `SESSVAULT_MASTER_KEY_HEX` override).
-- **Domain-locked fetches**, allowlist enforced before navigation, on requests/redirects, subresources, iframes, auth challenges, and the final URL.
-- **Read-safe by default**, MCP returns Markdown/links/metadata, never raw cookies/localStorage. `run_session_steps` is only exposed with `--write`.
-- **Ephemeral browser contexts**, headless fetches use isolated temp user-data dirs and hard timeouts.
-- **Secret redaction**, MCP errors are scrubbed of headers, Bearer tokens, sensitive key/value pairs, and long hex/token strings.
+• **Encrypted local vault**, AES-256-GCM at rest; master key in the OS keyring (or `SESSVAULT_MASTER_KEY_HEX` override).
+• **Domain-locked fetches**, allowlist enforced before navigation, on requests/redirects, subresources, iframes, auth challenges, and the final URL.
+• **Read-safe by default**, MCP returns Markdown/links/metadata, never raw cookies/localStorage. `run_session_steps` is only exposed with `--write`.
+• **Ephemeral browser contexts**, headless fetches use isolated temp user-data dirs and hard timeouts.
+• **Secret redaction**, MCP errors are scrubbed of headers, Bearer tokens, sensitive key/value pairs, and long hex/token strings.
 
 ## Quickstart
 
 ### Prerequisites
 
-- **Chrome/Chromium** on `PATH` (or set `SESSVAULT_BROWSER_PATH`)
-- **`SESSVAULT_MASTER_KEY_HEX`** (64 hex chars) if the OS keyring is unavailable
+• **Chrome/Chromium** on `PATH` (or set `SESSVAULT_BROWSER_PATH`)
+• **`SESSVAULT_MASTER_KEY_HEX`** (64 hex chars) if the OS keyring is unavailable
 
 ### Install
 
@@ -86,11 +86,11 @@ sessvault rm <profile>
 sessvault doctor
 ```
 
-- `auth`, opens a headed browser, waits for login, captures cookies/localStorage on window close or Ctrl+C. For existing profiles, `--url` and `--allow` default to stored values.
-- `list`, shows profiles, allowed domains, expiry/status, last used. No secrets.
-- `serve`, stdio MCP server. Read-only by default; pass `--write` to expose `run_session_steps`.
-- `rm`, deletes profile metadata and the encrypted vault file.
-- `doctor`, checks browser, data dir, keyring/master key, profiles, and CDP headless launch smoke.
+• `auth`, opens a headed browser, waits for login, captures cookies/localStorage on window close or Ctrl+C. For existing profiles, `--url` and `--allow` default to stored values.
+• `list`, shows profiles, allowed domains, expiry/status, last used. No secrets.
+• `serve`, stdio MCP server. Read-only by default; pass `--write` to expose `run_session_steps`.
+• `rm`, deletes profile metadata and the encrypted vault file.
+• `doctor`, checks browser, data dir, keyring/master key, profiles, and CDP headless launch smoke.
 
 ## MCP Server Setup
 
@@ -171,19 +171,19 @@ This repo also includes an OpenCode command at `.opencode/commands/sessvault.md`
 
 ## Security notes
 
-- Vault files are encrypted at rest with AES-256-GCM; master key stored in the OS keyring by default and never written to disk.
-- Domain allowlist is enforced before navigation and on request/redirect checks.
-- MCP tools never return raw cookies/localStorage values; errors are sanitized.
-- `run_session_steps` is disabled unless `--write` is passed.
-- Auth challenges are canceled in read-safe fetch mode.
+• Vault files are encrypted at rest with AES-256-GCM; master key stored in the OS keyring by default and never written to disk.
+• Domain allowlist is enforced before navigation and on request/redirect checks.
+• MCP tools never return raw cookies/localStorage values; errors are sanitized.
+• `run_session_steps` is disabled unless `--write` is passed.
+• Auth challenges are canceled in read-safe fetch mode.
 
 ## Troubleshooting
 
-- **Keyring unavailable**: set `SESSVAULT_MASTER_KEY_HEX` (64 hex chars).
-- **No browser found**: set `SESSVAULT_BROWSER_PATH` or install Chrome/Chromium.
-- **Headed auth on Wayland**: ensure `DISPLAY`/`WAYLAND_DISPLAY` is available; close the browser window to save.
-- **Capture hangs**: press Ctrl+C in `sessvault auth`; capture has snapshot timeouts and failure detection.
-- **Expired profile**: re-run `sessvault auth <profile>` (uses stored URL/allowlist) or provide `--url`/`--allow` explicitly.
+• **Keyring unavailable**: set `SESSVAULT_MASTER_KEY_HEX` (64 hex chars).
+• **No browser found**: set `SESSVAULT_BROWSER_PATH` or install Chrome/Chromium.
+• **Headed auth on Wayland**: ensure `DISPLAY`/`WAYLAND_DISPLAY` is available; close the browser window to save.
+• **Capture hangs**: press Ctrl+C in `sessvault auth`; capture has snapshot timeouts and failure detection.
+• **Expired profile**: re-run `sessvault auth <profile>` (uses stored URL/allowlist) or provide `--url`/`--allow` explicitly.
 
 ## Development
 
@@ -206,7 +206,7 @@ https://arcvanti-devtools.fly.dev/catalog/
 
 ## Commercial License
 
-Evaluate locally. For supported/production use, get a commercial license at [Arcvanti Devtools](https://arcvanti-devtools.fly.dev/catalog/) — or get the [Bundle](https://arcvanti-devtools.fly.dev/catalog/) for all tools.
+Evaluate locally. For supported/production use, get a commercial license at [Arcvanti Devtools](https://arcvanti-devtools.fly.dev/catalog/): or get the [Bundle](https://arcvanti-devtools.fly.dev/catalog/) for all tools.
 
 ### Activate a license
 
