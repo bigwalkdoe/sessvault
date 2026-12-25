@@ -2,7 +2,7 @@ use crate::error::{Result, SessvaultError};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use keyring::Entry;
-use rand::RngCore;
+use rand::Rng;
 
 const SERVICE: &str = "sessvault";
 const USERNAME: &str = "master-key";
@@ -33,7 +33,7 @@ pub fn master_key() -> Result<[u8; 32]> {
         }
         Err(_) => {
             let mut key = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut key);
+            rand::rng().fill_bytes(&mut key);
             let hex = hex_encode(&key);
             entry
                 .set_password(&hex)
@@ -46,7 +46,7 @@ pub fn master_key() -> Result<[u8; 32]> {
 pub fn encrypt_with_key(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(key).expect("valid key length");
     let mut nonce_bytes = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
     #[allow(deprecated)]
     let nonce = Nonce::from_slice(&nonce_bytes);
     let ct = cipher
