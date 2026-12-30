@@ -10,6 +10,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Checkout private license SDK
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          if [ -z "$SDK_TOKEN" ]; then
+            echo "::error::SDK_TOKEN secret is required to fetch the private arcvanti-license-sdk."
+            exit 1
+          fi
+          if [ ! -d ../arcvanti-devtools/sdk/arcvanti-license-sdk ]; then
+            git clone --depth 1 --branch ecc-native-v2-plugin \
+              "https://x-access-token:${SDK_TOKEN}@github.com/bigwalkdoe/arcvanti-devtools.git" \
+              ../arcvanti-devtools
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
