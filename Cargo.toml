@@ -1,6 +1,6 @@
 [package]
 name = "sessvault"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.85"
 description = "Authenticated, read-safe web dashboard access for AI agents"
@@ -10,6 +10,9 @@ readme = "README.md"
 keywords = ["mcp", "browser", "sessions", "ai-agents", "security"]
 categories = ["command-line-utilities", "authentication", "web-programming"]
 exclude = [".github/", ".opencode/", "docs/", "opencode.json"]
+
+[features]
+arcvanti-license-sdk = ["dep:arcvanti-license-sdk"]
 
 [dependencies]
 anyhow = "1.0"
@@ -44,7 +47,7 @@ uuid = { version = "1.18", features = ["v4"] }
 
 futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-arcvanti-license-sdk = { path = "../arcvanti-devtools/sdk/arcvanti-license-sdk" }
+arcvanti-license-sdk = { version = "0.1.0", path = "../arcvanti-devtools/sdk/arcvanti-license-sdk", optional = true }
 psl = "2"
 
 [dev-dependencies]

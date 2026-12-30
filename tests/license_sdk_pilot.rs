@@ -1,3 +1,4 @@
+#![cfg(feature = "arcvanti-license-sdk")]
 //! Phase 5 rollout pilot acceptance tests for the sessvault license integration.
 
 use arcvanti_license_sdk::{LicenseClient, LicenseClientConfig};
@@ -41,7 +42,10 @@ fn config_uses_sessvault_product_id() {
 #[test]
 fn public_key_file_exists() {
     let path = public_key_path();
-    assert!(std::path::Path::new(&path).exists(), "public key at {path} missing");
+    assert!(
+        std::path::Path::new(&path).exists(),
+        "public key at {path} missing"
+    );
 }
 
 #[tokio::test]
@@ -51,7 +55,10 @@ async fn client_creation_with_public_key() {
     let client = LicenseClient::new(cfg).expect("client should be created with valid public key");
     // Without a cached license, load() returns NotConfigured (opt-in: no gate).
     let result = client.load().await;
-    assert!(matches!(result, Err(arcvanti_license_sdk::LicenseError::NotConfigured)));
+    assert!(matches!(
+        result,
+        Err(arcvanti_license_sdk::LicenseError::NotConfigured)
+    ));
 }
 
 #[tokio::test]
@@ -60,7 +67,11 @@ async fn feature_check_without_license_returns_ok() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = make_config(dir.path());
     let client = LicenseClient::new(cfg).unwrap();
-    let r = tokio::time::timeout(std::time::Duration::from_secs(5), client.require_feature_async("vault_watch")).await;
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.require_feature_async("vault_watch"),
+    )
+    .await;
     assert!(r.is_ok());
 }
 
@@ -69,7 +80,10 @@ fn sdk_config_embeds_public_key() {
     let cfg = sessvault::license_sdk::sdk_config("https://licenses.example.com", "test-key");
     assert_eq!(cfg.product, "sessvault");
     assert_eq!(cfg.license_key.as_deref(), Some("test-key"));
-    assert_eq!(cfg.license_server.as_deref(), Some("https://licenses.example.com"));
+    assert_eq!(
+        cfg.license_server.as_deref(),
+        Some("https://licenses.example.com")
+    );
     let pem = cfg.public_key_pem.expect("embedded public key");
     assert!(pem.contains("BEGIN PUBLIC KEY"));
     assert!(pem.contains("END PUBLIC KEY"));

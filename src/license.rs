@@ -5,6 +5,7 @@
 //! source and source builds are unaffected.
 
 use anyhow::{Context, Result, bail};
+#[cfg(feature = "arcvanti-license-sdk")]
 use arcvanti_license_sdk::LicenseError;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -49,10 +50,15 @@ pub async fn check() -> Result<()> {
     // Preferred path: verify a signed Ed25519 token via the SDK (offline
     // cache first, online refresh second). Falls back to the legacy POST when
     // no token is available or the service is unreachable.
-    match crate::license_sdk::check_license(&key, &base.to_string()).await {
+    #[cfg(feature = "arcvanti-license-sdk")]
+    match crate::license_sdk::check_license(&key, base.as_ref()).await {
         Ok(()) => return Ok(()),
         Err(LicenseError::NotConfigured) => { /* no token yet: use legacy path */ }
-        Err(e @ (LicenseError::Expired(_) | LicenseError::InvalidSignature | LicenseError::AudienceMismatch { .. })) => {
+        Err(
+            e @ (LicenseError::Expired(_)
+            | LicenseError::InvalidSignature
+            | LicenseError::AudienceMismatch { .. }),
+        ) => {
             bail!("license validation failed: {e}");
         }
         Err(e) => {
@@ -128,8 +134,8 @@ mod tests {
 
     #[test]
     fn check_posts_key_in_body_not_url() {
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
