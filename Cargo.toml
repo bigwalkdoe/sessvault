@@ -29,7 +29,7 @@ rand = "0.10"
 
 # Browser
 chromiumoxide = "0.9"
-async-tungstenite = { version = "0.32", features = ["tokio-runtime"] }
+async-tungstenite = { version = "0.35", features = ["tokio-runtime"] }
 
 # MCP
 rmcp = { version = "3.12", features = ["server", "transport-io"] }
@@ -37,7 +37,7 @@ schemars = "1.2"
 
 # Extraction
 scraper = "0.29"
-htmd = "0.6"
+htmd = "0.8"
 
 # UUID for temp dirs
 uuid = { version = "1.18", features = ["v4"] }
